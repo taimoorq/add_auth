@@ -50,7 +50,7 @@ module MicrosoftOidcServer
                          token_endpoint: "/#{TENANT}/oauth2/v2.0/token",
                          userinfo_endpoint: "/oidc/userinfo", jwks_uri: "#{MicrosoftOidcServer.idp_origin}/#{TENANT}/discovery/v2.0/keys"}
     end
-    verifier = AddAuth::Rails::ProviderLibraries::OmniAuth::Verifier.new(provider: "microsoft", provenance: "omniauth_openid_connect-0.8.0",
+    verifier = AddAuth::Rails::ProviderLibraries::OmniAuth::Verifier.new(provider: "microsoft", provenance: "omniauth_openid_connect-0.9.0",
       mapping: {issuer: %i[extra raw_info iss], audience: %i[extra raw_info aud], subject: %i[extra raw_info sub],
                 authenticated_at: %i[extra raw_info auth_time]})
     @configuration = AddAuth::Core::ExternalIdentities::Configuration.new(id: "microsoft", issuer: ISSUER, audience: CLIENT, verifier: verifier)

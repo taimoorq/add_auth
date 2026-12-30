@@ -226,7 +226,8 @@ Cursors do not authorize access to another account.
 Configure these operating limits and scheduled tasks for your app:
 
 - Authentication budgets are 30 attempts per IP and five per identifier, per
-  action. The IP budget is checked first. The identifier budget is charged only
+  action. An IP budget covers one IPv4 address or one IPv6 /64. The IP budget
+  is checked first. The identifier budget is charged only
   after a configured CAPTCHA passes, so requests rejected by the IP limit or the
   CAPTCHA do not use it up. Without a CAPTCHA, every attempt that passes the IP
   limit counts. Overlapping counters prevent a fresh burst at a five-minute

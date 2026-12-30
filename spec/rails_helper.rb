@@ -46,6 +46,12 @@ ActiveRecord::MigrationContext.new(Rails.root.join("db/migrate")).migrate
 
 RSpec.configure do |config|
   config.use_transactional_fixtures = false
+  # Server and worker threads commit through their own connections, so the
+  # example thread must read committed rows. rspec-rails 8.1.1 began running
+  # examples inside the Rails executor, which turns on the query cache and
+  # would answer a repeated read from before another thread's write. This
+  # hook is registered after rspec/rails, so it runs inside that executor.
+  config.around(:each) { |example| ActiveRecord::Base.uncached { example.run } }
   config.before(:each, type: :request) { Current.reset }
   config.before(:each, :database) do
     AddAuth.configuration.rate_limit_store.clear

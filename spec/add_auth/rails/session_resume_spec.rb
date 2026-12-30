@@ -69,7 +69,7 @@ RSpec.describe "Session resume", database: true do
 
   it "keeps the account lock for the legacy cookie upgrade and skips it for callers that cannot write a cookie" do
     row = user.sessions.create!
-    expect(statements { expect(service.resume(signed_value: row.id, upgrade: false)).to be_nil }.grep(/\AUPDATE|BEGIN/i)).to be_empty
+    expect(statements { expect(service.resume(signed_value: row.id, upgrade: false)).to be_nil }.grep(/\A\s*(?:UPDATE|BEGIN|SAVEPOINT)\b/i)).to be_empty
     expect(row.reload.token_digest).to be_nil
     sql = statements { expect(service.resume(signed_value: row.id).bearer).to match(AddAuth::Core::Sessions::PATTERN) }
     expect(sql.join("\n")).to match(/BEGIN|SAVEPOINT/i)

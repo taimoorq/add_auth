@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "add_auth/core/rate_limit"
+
 module AddAuth
   module Core
     class Intake
@@ -20,7 +22,7 @@ module AddAuth
       def call(identifier:, ip:, action:, challenge_token: nil)
         value = (identifier.is_a?(String) && identifier.valid_encoding? && identifier.bytesize.between?(1, 254)) ? @normalizer.call(identifier) : ""
         value = "" unless value.is_a?(String) && value.valid_encoding? && value.bytesize.between?(1, 254)
-        return :rate_limited unless @limiter.call(key: @digest.digest("ip:#{ip}:#{action}"), limit: 30)
+        return :rate_limited unless ip_budget?(ip, action)
         return :invalid_credentials if value.to_s.empty?
         rejection = verify_challenge(ip: ip, action: action, challenge_token: challenge_token)
         return rejection if rejection
@@ -31,8 +33,14 @@ module AddAuth
       # budget separates an IP counter from the challenge action, so a
       # background request cannot spend the budget of an interactive form.
       def anonymous(ip:, action:, challenge_token: nil, budget: action)
-        return :rate_limited unless @limiter.call(key: @digest.digest("ip:#{ip}:#{budget}"), limit: 30)
+        return :rate_limited unless ip_budget?(ip, budget)
         verify_challenge(ip: ip, action: action, challenge_token: challenge_token) || true
+      end
+
+      # Counted per IPv4 address or IPv6 /64, so rotating addresses inside one
+      # prefix does not earn a new budget. The challenge still sees the address.
+      private def ip_budget?(ip, budget)
+        @limiter.call(key: @digest.digest("ip:#{RateLimit.network(ip)}:#{budget}"), limit: 30)
       end
 
       private def verify_challenge(ip:, action:, challenge_token:)

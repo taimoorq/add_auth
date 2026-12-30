@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "add_auth/rails/authentication_pages"
+require "add_auth/rails/forgery_check"
 
 module AddAuth
   module Rails
@@ -10,6 +11,7 @@ module AddAuth
     module PasswordEntry
       extend ActiveSupport::Concern
       include AuthenticationPages
+      include ForgeryCheck
 
       included do
         helper AddAuth::SignInsHelper
@@ -25,7 +27,7 @@ module AddAuth
           private_response
           return page("form")
         end
-        verify_authenticity_token
+        add_auth_verify_forgery_protection
         private_response
         add_auth_password_sign_in
       end

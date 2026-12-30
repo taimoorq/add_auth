@@ -71,6 +71,39 @@ RSpec.describe AddAuth::Core::Intake do
       expect(passed.call(identifier: "Person@example.test", ip: "192.0.2.99", action: :sign_in, challenge_token: "t")).to eq(:rate_limited)
     end
 
+    it "shares one IP budget across an IPv6 /64 and keeps other networks apart" do
+      gate = intake(challenge: AddAuth::Core::Challenge::Test.new(mode: :success))
+      30.times { gate.call(identifier: "other-#{_1}@example.test", ip: "2001:db8:1:2::#{_1.to_s(16)}", action: :sign_in, challenge_token: "t") }
+      expect(gate.call(identifier: "Person@example.test", ip: "2001:db8:1:2:ffff::1", action: :sign_in, challenge_token: "t")).to eq(:rate_limited)
+      expect(counts[identifier_key]).to eq(0)
+      expect(gate.call(identifier: "Person@example.test", ip: "2001:db8:1:3::1", action: :sign_in, challenge_token: "t")).to eq("person@example.test")
+    end
+
+    it "keeps a separate IP budget for each IPv4 address" do
+      gate = intake(challenge: AddAuth::Core::Challenge::Test.new(mode: :success))
+      31.times { gate.call(identifier: "other-#{_1}@example.test", ip: "198.51.100.9", action: :sign_in, challenge_token: "t") }
+      expect(gate.call(identifier: "Person@example.test", ip: "198.51.100.10", action: :sign_in, challenge_token: "t")).to eq("person@example.test")
+      expect(gate.call(identifier: "Person@example.test", ip: "::ffff:198.51.100.9", action: :sign_in, challenge_token: "t")).to eq(:rate_limited)
+    end
+
+    it "applies the network budget to anonymous requests" do
+      gate = intake(challenge: AddAuth::Core::Challenge::Null.new)
+      30.times { gate.anonymous(ip: "2001:db8:1:2::#{_1.to_s(16)}", action: :sign_in, budget: :passkey_options) }
+      expect(gate.anonymous(ip: "2001:db8:1:2:abcd::9", action: :sign_in, budget: :passkey_options)).to eq(:rate_limited)
+      expect(gate.anonymous(ip: "2001:db8:1:3::9", action: :sign_in, budget: :passkey_options)).to be(true)
+    end
+
+    it "passes the client address, not its network, to the challenge" do
+      seen = []
+      challenge = AddAuth::Core::Challenge::Test.new(mode: :success)
+      allow(challenge).to receive(:verify).and_wrap_original do |original, **arguments|
+        seen << arguments.fetch(:remote_ip)
+        original.call(**arguments)
+      end
+      intake(challenge: challenge).call(identifier: "Person@example.test", ip: "2001:db8:1:2::7", action: :sign_in, challenge_token: "t")
+      expect(seen).to eq(["2001:db8:1:2::7"])
+    end
+
     it "keeps a separate anonymous budget apart from the challenge action" do
       gate = intake(challenge: AddAuth::Core::Challenge::Null.new)
       31.times { gate.anonymous(ip: "192.0.2.1", action: :sign_in, budget: :passkey_options) }

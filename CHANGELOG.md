@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Per-IP rate limits count each IPv4 address or IPv6 /64 as one client on every
+  protected endpoint, as the passkey limit already did. IPv4 counters are
+  unchanged.
+- The generated `SessionsController` and `PasswordsController` entry points keep
+  their CSRF check on Rails 8.2, which moves the framework's verification to a
+  new callback.
+
 ## 0.5.1 — 2026-10-21
 
 Security hardening; upgrading is recommended. Refresh ejected account and

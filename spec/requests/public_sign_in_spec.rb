@@ -52,6 +52,21 @@ RSpec.describe "Public sign in", type: :request, database: true do
     AddAuth.configuration.eligible = original
   end
 
+  it "counts password attempts from one IPv6 /64 against a single IP budget" do
+    30.times do |index|
+      post "/sign-in/password", params: {email_address: "guess-#{index}@example.test", password: "wrong"},
+        env: {"REMOTE_ADDR" => "2001:db8:1:2::#{index.to_s(16)}"}
+      expect(response).to have_http_status(422)
+    end
+    post "/sign-in/password", params: {email_address: user.email_address, password: "correct-password"},
+      env: {"REMOTE_ADDR" => "2001:db8:1:2:ffff::1"}
+    expect(response).to have_http_status(:too_many_requests)
+    expect(Session.count).to eq(0)
+    post "/sign-in/password", params: {email_address: user.email_address, password: "correct-password"},
+      env: {"REMOTE_ADDR" => "2001:db8:1:3::1"}
+    expect(response).to have_http_status(:see_other)
+  end
+
   it "delivers an inert link, requires confirmation and rejects replay" do
     url = request_mail
     record = AddAuthSignInToken.last

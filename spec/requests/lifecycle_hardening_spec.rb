@@ -114,6 +114,19 @@ RSpec.describe "Authentication lifecycle hardening", type: :request, database: t
     ActiveJob::Base.queue_adapter = adapter if adapter
   end
 
+  it "rejects a forged POST to the replaced /passwords entry and redirects a verified one" do
+    lifecycle = AddAuth.configuration.lifecycle
+    enabled = lifecycle.enabled
+    lifecycle.enabled = true
+    post "/passwords", params: {email_address: user.email_address}
+    expect(response).to have_http_status(422)
+    post "/passwords", params: {email_address: user.email_address, authenticity_token: csrf}
+    expect(response).to have_http_status(:see_other)
+    expect(response).to redirect_to("/account/requests/reset_password")
+  ensure
+    lifecycle.enabled = enabled if lifecycle
+  end
+
   it "invalidates delivered links on a host password reset while email sign-in is disabled" do
     adapter = ActiveJob::Base.queue_adapter
     ActiveJob::Base.queue_adapter = :inline

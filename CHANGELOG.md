@@ -8,6 +8,14 @@
 - The generated `SessionsController` and `PasswordsController` entry points keep
   their CSRF check on Rails 8.2, which moves the framework's verification to a
   new callback.
+- A provider callback for a sign-in that AddAuth started is refused when the
+  request carries a `nonce` parameter. The nonce for such a sign-in is held in
+  the session, and host-owned callbacks are unaffected.
+- The optional `openid_connect` bridge returns no result unless it is given
+  verification key material, so it never accepts an unverified ID token.
+- Hosts that use `omniauth_openid_connect` should run 0.8.2 or later, which
+  fixes two ID-token verification flaws. The README and the generated provider
+  notes now say so.
 
 ## 0.5.1 — 2026-10-21
 

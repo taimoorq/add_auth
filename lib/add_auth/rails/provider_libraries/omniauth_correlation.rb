@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rack/request"
+require "add_auth/rails/provider_libraries/callback_parameters"
 
 module AddAuth
   module Rails
@@ -87,6 +88,7 @@ module AddAuth
           return @app.call(env) if payload.nil?
           return failure unless self.class.send(:valid_payload?, payload) && payload.fetch("provider") == provider &&
             payload.fetch("expires_at", 0).is_a?(Integer) && payload.fetch("expires_at") > @clock.call.to_i
+          return failure if CallbackParameters.caller_nonce?(request)
 
           env[ENV_KEY] = payload.slice("transaction", "browser_secret", "configuration_id", "purpose", "remember")
           @app.call(env)

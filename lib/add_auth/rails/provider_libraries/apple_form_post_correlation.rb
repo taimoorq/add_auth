@@ -3,6 +3,7 @@
 require "active_support/message_encryptor"
 require "rack/request"
 require "rack/utils"
+require "add_auth/rails/provider_libraries/callback_parameters"
 
 module AddAuth
   module Rails
@@ -76,6 +77,7 @@ module AddAuth
           return @app.call(env) unless request.cookies.key?(COOKIE)
           payload = decrypt(request.cookies[COOKIE])
           return failure unless valid_payload?(payload)
+          return failure if CallbackParameters.caller_nonce?(request)
 
           session = env.fetch("rack.session", {})
           session["omniauth.state"] = payload.fetch("state")

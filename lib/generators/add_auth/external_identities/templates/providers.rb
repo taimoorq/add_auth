@@ -11,7 +11,11 @@
 # AddAuth's correlation middleware goes before OmniAuth::Builder. It retains
 # opaque Core transaction data only. OmniAuth (or the selected OIDC library)
 # owns code exchange, state, nonce, JWKS/signature, issuer, audience and expiry.
+# Keep those gems current: omniauth_openid_connect needs 0.8.2 or later, which
+# fixes two ID-token verification flaws.
 # Requests without an AddAuth transaction continue through the existing stack.
+# A callback for an AddAuth transaction is refused when it carries a nonce
+# parameter, because that nonce belongs to the session that started it.
 # Generated callback routes select only enabled, explicitly registered providers.
 # Review routing precedence before adopting a provider with an existing callback.
 # Custom provider paths/callbacks require an explicit host integration; do not

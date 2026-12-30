@@ -112,8 +112,12 @@ class MicrosoftOidcHost
     self
   end
 
-  def submit
-    browser.find_element(id: "microsoft-return").click
+  def submit(parameters = {})
+    if parameters.empty?
+      browser.find_element(id: "microsoft-return").click
+    else
+      browser.navigate.to("#{@callback}&#{URI.encode_www_form(parameters)}")
+    end
     wait_until { browser.current_url.start_with?(@mobile ? mobile_callback_url : origin) && !status.fetch("callbacks").empty? }
     status
   end

@@ -172,6 +172,27 @@ RSpec.describe "provider-library callback boundaries" do
       expect(described_class.capture(access_token: Struct.new(:id_token).new(response.id_token), verification_key: signing_key.public_key,
         issuer: "https://login.example.test", audience: "oidc-client", nonce: "bound-nonce", provenance: "openid_connect")).to be_nil
     end
+
+    it "refuses an unsigned token and any call without verification key material" do
+      signing_key = OpenSSL::PKey::RSA.generate(2048)
+      claims = {iss: "https://login.example.test", sub: "oidc-subject", aud: "oidc-client", exp: Time.now.to_i + 60,
+                iat: Time.now.to_i, nonce: "bound-nonce"}
+      client = OpenIDConnect::Client.new(identifier: "oidc-client", secret: "secret", redirect_uri: "https://app.example.test/callback")
+      response = ->(id_token) { OpenIDConnect::AccessToken.new(access_token: "provider-access-token", id_token: id_token, client: client) }
+      signed = response.call(JSON::JWT.new(claims).sign(signing_key, :RS256).to_s)
+      unsigned = response.call(JSON::JWT.new(claims).to_s)
+      capture = lambda do |token, key|
+        described_class.capture(access_token: token, verification_key: key, issuer: "https://login.example.test",
+          audience: "oidc-client", nonce: "bound-nonce", provenance: "openid_connect")
+      end
+
+      expect(capture.call(signed, signing_key.public_key)).not_to be_nil
+      expect(capture.call(unsigned, signing_key.public_key)).to be_nil
+      [nil, false, :skip_verification, :self_issued, "", [], JSON::JWK::Set.new([])].each do |key|
+        expect(capture.call(signed, key)).to be_nil, "accepted a signed token with #{key.inspect}"
+        expect(capture.call(unsigned, key)).to be_nil, "accepted an unsigned token with #{key.inspect}"
+      end
+    end
   end
 
   describe AddAuth::Rails::ProviderLibraries::AppleFormPostCorrelation do
@@ -261,6 +282,43 @@ RSpec.describe "provider-library callback boundaries" do
         expect(response.body).to eq("host result")
       end
       expect(observed).to eq([nil, nil])
+    end
+
+    it "refuses a nonce parameter on a callback it started and leaves host-owned callbacks alone" do
+      reached = 0
+      app = Rack::Builder.new do
+        use Rack::Session::Cookie, secret: "s" * 64
+        use AddAuth::Rails::ProviderLibraries::AppleFormPostCorrelation, key: "k" * 32
+        run lambda { |env|
+          case env["PATH_INFO"]
+          when "/prepare"
+            AddAuth::Rails::ProviderLibraries::AppleFormPostCorrelation.remember!(session: env.fetch("rack.session"),
+              transaction: "transaction", browser_secret: "browser-secret", configuration_id: "apple", purpose: :sign_in)
+            [200, {"content-type" => "text/plain"}, ["prepared"]]
+          when "/auth/apple"
+            env.fetch("rack.session")["omniauth.state"] = "state"
+            env.fetch("rack.session")["omniauth.nonce"] = "nonce"
+            [303, {"location" => "https://appleid.apple.com/auth/authorize"}, []]
+          else
+            reached += 1
+            [200, {"content-type" => "text/plain"}, ["library reached"]]
+          end
+        }
+      end
+      request = Rack::MockRequest.new(app)
+      normal_cookie = request.get("/prepare")["Set-Cookie"].split(";", 2).first
+      started = request.post("/auth/apple", "HTTP_COOKIE" => normal_cookie)
+      capsule = Array(started["Set-Cookie"]).find { |line| line.start_with?("add_auth_apple_callback=") }.split(";", 2).first
+
+      refused = request.post("/auth/apple/callback", "HTTP_COOKIE" => capsule, :params => {state: "state", nonce: "caller-nonce"})
+      accepted = request.post("/auth/apple/callback", "HTTP_COOKIE" => capsule, :params => {state: "state"})
+      host_owned = request.post("/auth/apple/callback", params: {state: "state", nonce: "host-nonce"})
+
+      expect(refused.status).to eq(422)
+      expect(refused.body).to eq("Provider sign-in could not be verified.")
+      expect(accepted.body).to eq("library reached")
+      expect(host_owned.body).to eq("library reached")
+      expect(reached).to eq(2)
     end
 
     it "fails closed for a modified AddAuth callback cookie" do
@@ -390,6 +448,43 @@ RSpec.describe "provider-library callback boundaries" do
         "configuration_id" => "google", "purpose" => "sign_in", "remember" => true})
       consumed_cookie = response["Set-Cookie"].split(";", 2).first
       expect(request.get("/auth/google_oauth2/callback?state=provider-state", "HTTP_COOKIE" => consumed_cookie).status).to eq(422)
+    end
+
+    it "refuses a nonce parameter on a callback it started and leaves host-owned callbacks alone" do
+      reached = []
+      app = Rack::Builder.new do
+        use Rack::Session::Cookie, secret: "s" * 64
+        use AddAuth::Rails::ProviderLibraries::OmniAuthCorrelation, providers: ["google_oauth2"]
+        run lambda { |env|
+          case env["PATH_INFO"]
+          when "/prepare"
+            AddAuth::Rails::ProviderLibraries::OmniAuthCorrelation.remember!(session: env.fetch("rack.session"), provider: "google_oauth2",
+              transaction: "transaction", browser_secret: "browser-secret", configuration_id: "google", purpose: :sign_in)
+            [200, {"content-type" => "text/plain"}, ["prepared"]]
+          when "/auth/google_oauth2"
+            env.fetch("rack.session")["omniauth.state"] = "provider-state"
+            [303, {"location" => "https://accounts.example.test/authorize"}, []]
+          else
+            reached << env["add_auth.provider_correlation"]&.fetch("transaction")
+            [200, {"content-type" => "text/plain"}, ["library reached"]]
+          end
+        }
+      end
+      request = Rack::MockRequest.new(app)
+      callback = lambda do |suffix|
+        cookie = request.get("/prepare")["Set-Cookie"].split(";", 2).first
+        started = request.post("/auth/google_oauth2", "HTTP_COOKIE" => cookie)
+        request.get("/auth/google_oauth2/callback?state=provider-state#{suffix}", "HTTP_COOKIE" => started["Set-Cookie"].split(";", 2).first)
+      end
+
+      expect(callback.call("").body).to eq("library reached")
+      ["&nonce=caller-nonce", "&nonce=", "&nonce[]=caller-nonce"].each do |suffix|
+        refused = callback.call(suffix)
+        expect(refused.status).to eq(422)
+        expect(refused.body).to eq("Provider sign-in could not be verified.")
+      end
+      expect(request.get("/auth/google_oauth2/callback?state=host-state&nonce=host-nonce").body).to eq("library reached")
+      expect(reached).to eq(["transaction", nil])
     end
   end
 end

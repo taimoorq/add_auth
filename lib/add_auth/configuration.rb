@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require "add_auth/core/passwords/bcrypt_support"
+require "add_auth/core/intake"
 
 module AddAuth
   class Configuration
-    attr_accessor :challenge, :challenge_on,
+    attr_accessor :challenge,
       :digest_secret, :eligible, :stylesheet, :css_classes, :mail_from, :base_url, :rate_limit_store, :trusted_recovery_address, :support_url, :legacy_password_verifier, :current_password_support
     attr_writer :session_token_digest, :sign_in_token_digest
+    attr_reader :challenge_on
 
     SessionOptions = Struct.new(:enabled, :lifetime, :idle_timeout, :legacy_bridge_until)
     MobileOptions = Struct.new(:enabled, :lifetime, :idle_timeout, :clients, :callbacks, :apple_providers)
@@ -102,7 +104,7 @@ module AddAuth
       @stylesheet = "/add_auth.css"
       @css_classes = {}
       @challenge = Core::Challenge::Null.new
-      @challenge_on = []
+      @challenge_on = [].freeze
       @challenge_when_unavailable = :closed
     end
 
@@ -112,6 +114,11 @@ module AddAuth
 
     def sign_in_token_digest
       @sign_in_token_digest ||= default_digest("add_auth.sign-in-token-digest.v1")
+    end
+
+    # Core owns the action list and the conversion; see Core::Intake.
+    def challenge_on=(actions)
+      @challenge_on = Core::Intake.challenge_actions(actions)
     end
 
     def challenge_when_unavailable=(policy)

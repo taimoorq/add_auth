@@ -11,7 +11,9 @@ module AddAuth
     before_action :private_response
     before_action :require_add_auth_authentication, only: %i[edit_email change_email edit_password change_password confirm_deletion destroy]
     protect_from_forgery with: :exception
-    rescue_from AddAuth::Error, "ActiveJob::EnqueueError", with: :service_unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, "ActiveJob::EnqueueError", with: :service_unavailable
 
     def new = page("register")
     def check_email = page("check_email")
@@ -52,7 +54,7 @@ module AddAuth
     def proof
       @purpose = purpose
       result = Rails::Runtime.accounts.preview(token: params[:token], purpose: @purpose)
-      @providers = Rails::Runtime.provider_labels(result.credential) if result.success?
+      proof_details(result)
       page(result.success? ? "proof" : "invalid_proof")
     end
 
@@ -61,13 +63,16 @@ module AddAuth
       admitted = Rails::Runtime.intake.anonymous(ip: request.remote_ip, action: :account_consume)
       return intake_failure(admitted) if admitted.is_a?(Symbol)
       result = Rails::Runtime.accounts.consume(token: params[:token], purpose: @purpose, password: params[:password],
-        keep_providers: params[:providers] == "keep")
+        current_password: params[:current_password], keep_providers: params[:providers] == "keep")
       if result.success?
         redirect_to "/sign-in", status: :see_other, notice: "Your account has been updated. Sign in to start a new session."
       else
-        @error = "This request could not be completed. Check the password requirements or request a new link."
-        preview = Rails::Runtime.accounts.preview(token: params[:token], purpose: @purpose)
-        @providers = Rails::Runtime.provider_labels(preview.credential) if preview.success?
+        proof_details(Rails::Runtime.accounts.preview(token: params[:token], purpose: @purpose))
+        @error = if @password_proof
+          "Enter this account’s password, or choose a new one below that meets the password requirements."
+        else
+          "This request could not be completed. Check the password requirements or request a new link."
+        end
         page("proof", status: :unprocessable_entity)
       end
     end
@@ -103,6 +108,8 @@ module AddAuth
     end
 
     def change_email
+      admitted = Rails::Runtime.intake.account(ip: request.remote_ip, account_id: Current.user.id, action: :change_email)
+      return intake_failure(admitted) if admitted.is_a?(Symbol)
       result = Rails::Runtime.accounts.change_email(user: Current.user, session: Current.session, identifier: params[:email_address])
       if result.success?
         redirect_to "/account/check-email", status: :see_other
@@ -115,6 +122,13 @@ module AddAuth
     end
 
     private
+
+    # What the proof page shows. Core decides whether a password is asked for.
+    def proof_details(preview)
+      return unless preview.success?
+      @providers = Rails::Runtime.provider_labels(preview.credential)
+      @password_proof = Rails::Runtime.accounts.password_proof_required?(user: preview.user, purpose: @purpose)
+    end
 
     # Host controllers may override with an explicit Rails parameter allowlist.
     # The default does not forward arbitrary account/role parameters.

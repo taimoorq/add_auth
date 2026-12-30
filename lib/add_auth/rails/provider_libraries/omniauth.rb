@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 # This adapter deliberately has no `require "omniauth"`: provider gems remain
 # host-selected optional dependencies. It accepts only the in-process Rack
 # callback product that OmniAuth installs after a strategy completes. It never
@@ -42,7 +43,7 @@ module AddAuth
             mapping.transform_values { |path| read(path) }
           end
 
-          def inspect = "#<AddAuth::Rails::ProviderLibraries::OmniAuth::CallbackResult [FILTERED]>"
+          include AddAuth::Core::Redacted
 
           private
 

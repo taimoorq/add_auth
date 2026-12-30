@@ -56,10 +56,12 @@ RSpec.describe "Account lifecycle in the adopted Rails host" do
         2.times { abort "preview failed" unless lifecycle.preview(token: token, purpose: :confirm).success? }
         abort "preview consumed proof" if proof.reload.consumed_at
         abort "wrong purpose accepted" if lifecycle.consume(token: token, purpose: :unlock).success?
-        abort "confirmation failed" unless lifecycle.consume(token: token, purpose: :confirm).success?
+        abort "mailbox proof alone confirmed a password account" if lifecycle.consume(token: token, purpose: :confirm).success? || lifecycle.consume(token: token, purpose: :confirm, current_password: "not-the-password").success?
+        abort "refused confirmation changed state" if proof.reload.consumed_at || user.reload.confirmed_at
+        abort "confirmation failed" unless lifecycle.consume(token: token, purpose: :confirm, current_password: "new-account-password").success?
         abort "confirmation created a session" if Session.where(user_id: user.id).exists?
         abort "host provisioning failed" unless user.reload.sign_in_count == 1
-        abort "confirmation replay accepted" unless lifecycle.consume(token: token, purpose: :confirm).reason == :consumed_token
+        abort "confirmation replay accepted" unless lifecycle.consume(token: token, purpose: :confirm, current_password: "new-account-password").reason == :consumed_token
         abort "host provisioning repeated" unless user.reload.sign_in_count == 1
         grant = runtime.sessions.start(user: user, method: :password)
         abort "confirmed user denied" unless grant
@@ -137,9 +139,12 @@ RSpec.describe "Account lifecycle in the adopted Rails host" do
         abort "delivered payload retained" unless record.delivered_at && record.delivery_payload.nil?
         client.get link.request_uri
         abort "proof GET missing" unless client.response.status == 200 && client.response.body.include?("Confirm this email address") && !record.reload.consumed_at
+        abort "proof page does not offer the password decision" unless client.response.body.include?('name="current_password"') && client.response.body.include?("Set a new password and confirm")
         client.head link.request_uri
         abort "mail scanner consumed proof" if record.reload.consumed_at
         client.post link.path, params: {token: token}
+        abort "confirmation without the password was accepted" unless client.response.status == 422 && !record.reload.consumed_at && client.response.body.include?('name="current_password"')
+        client.post link.path, params: {token: token, current_password: "browser-account-password"}
         abort "confirmation POST failed" unless client.response.status == 303 && record.reload.consumed_at
         client.post "/account/requests/reset_password", params: {email_address: "browser@example.test"}
         abort "reset mail intake failed" unless client.response.status == 303
@@ -179,9 +184,23 @@ RSpec.describe "Account lifecycle in the adopted Rails host" do
         abort "duplicate raced account" unless User.where(email_address: user.email_address).count == 1
         proof = AddAuthAccountToken.find_by!(user_id: user.id, purpose: "confirm")
         token = runtime.accounts.claim_delivery(digest: proof.digest).fetch(:token)
-        consumed = race(2) { runtime.accounts.consume(token: token, purpose: :confirm) }
+        consumed = race(2) { runtime.accounts.consume(token: token, purpose: :confirm, current_password: "race-account-password") }
         abort "confirmation had multiple winners" unless consumed.count(&:success?) == 1
         abort "confirmation provisioned more than once" unless user.reload.sign_in_count == 1
+        # Someone else registered this address with a password of their own.
+        abort "squatted registration failed" unless runtime.accounts.register(identifier: "squatted@example.test", password: "squatters-password").success?
+        squatted = User.find_by!(email_address: "squatted@example.test")
+        squat_proof = AddAuthAccountToken.find_by!(user_id: squatted.id, purpose: "confirm")
+        squat_token = runtime.accounts.claim_delivery(digest: squat_proof.digest).fetch(:token)
+        abort "address owner was not offered a password decision" unless runtime.accounts.password_proof_required?(user: squatted, purpose: :confirm)
+        abort "mailbox proof alone confirmed a squatted account" if runtime.accounts.consume(token: squat_token, purpose: :confirm).success? || squatted.reload.confirmed_at
+        abort "weak replacement accepted" if runtime.accounts.consume(token: squat_token, purpose: :confirm, password: "short").success?
+        abort "address owner could not take the account" unless runtime.accounts.consume(token: squat_token, purpose: :confirm, password: "owners-new-password").success?
+        squatted.reload
+        abort "squatter's password survived confirmation" if squatted.authenticate("squatters-password") || !squatted.authenticate("owners-new-password") || !squatted.confirmed_at
+        abort "replacement was not provisioned once" unless squatted.sign_in_count == 1
+        abort "replacement left the proof reusable" if runtime.accounts.consume(token: squat_token, purpose: :confirm, password: "another-new-password").success?
+        abort "replacement confirmation left a session" if Session.where(user_id: squatted.id, revoked_at: nil).exists?
         original = runtime.sessions.start(user: user, method: :password)
         runtime.accounts.issue(identifier: user.email_address, purpose: :reset_password)
         proof = AddAuthAccountToken.find_by!(user_id: user.id, purpose: "reset_password")
@@ -247,6 +266,81 @@ RSpec.describe "Account lifecycle in the adopted Rails host" do
       RUBY
       expect(concurrency_output).to include("registration/proof/reset/password-lock races verified")
 
+      # A pending address change holds its claim only while its proof is live.
+      claim_output = host.runner(<<~RUBY)
+        require "add_auth/rails/maintenance"
+        ActiveJob::Base.queue_adapter = :test
+        runtime = AddAuth::Rails::Runtime
+        lifecycle = runtime.accounts
+        make = lambda do |email|
+          account = User.create!(email_address: email, password: "claim-holder-password", confirmed_at: Time.current, add_auth_authority: "add_auth")
+          grant = runtime.sessions.start(user: account, method: :password)
+          elevated = runtime.elevate_password(user: account, session: grant.session, purpose: :change_email,
+            password: "claim-holder-password", ip: "127.0.0.1", challenge_token: nil)
+          abort "claim holder elevation failed" unless elevated.success?
+          [account, elevated.session]
+        end
+        holder, holder_session = make.call("claim-holder@example.test")
+        other, other_session = make.call("claim-other@example.test")
+        proofs = -> { AddAuthAccountToken.count }
+
+        # A taken address answers as a free one does and issues nothing.
+        before = proofs.call
+        taken = lifecycle.change_email(user: holder, session: holder_session, identifier: other.email_address)
+        abort "taken address was disclosed" unless taken.success? && taken.strategy == :account_request
+        abort "taken address issued proof or changed state" unless proofs.call == before && holder.reload.unconfirmed_email.nil? &&
+          AddAuthAddressClaim.where(user_id: holder.id, state: "pending").none?
+
+        # A live proof holds the address against another account and a registration.
+        abort "address change failed" unless lifecycle.change_email(user: holder, session: holder_session, identifier: "wanted@example.test").success?
+        proof = AddAuthAccountToken.where(user_id: holder.id, purpose: "confirm").order(:created_at).last
+        before = proofs.call
+        abort "held address reported differently" unless lifecycle.change_email(user: other, session: other_session, identifier: "wanted@example.test").success?
+        lifecycle.register(identifier: "wanted@example.test", password: "wanted-owner-password")
+        abort "live claim was not honoured" unless proofs.call == before && !User.exists?(email_address: "wanted@example.test") &&
+          AddAuthAddressClaim.where(user_id: holder.id, state: "pending").count == 1
+
+        # Once the proof has expired the claim holds nothing: the owner can register.
+        proof.update_columns(expires_at: 1.minute.ago)
+        abort "expired claim still blocked the owner" unless lifecycle.register(identifier: "wanted@example.test", password: "wanted-owner-password").success? &&
+          User.exists?(email_address: "wanted@example.test")
+        abort "released claim survived" if AddAuthAddressClaim.where(user_id: holder.id, state: "pending").exists?
+        owner = User.find_by!(email_address: "wanted@example.test")
+        abort "owner claim missing" unless AddAuthAddressClaim.find_by!(user_id: owner.id).state == "current"
+
+        # A fresh proof for the lost address is not issued, and the old one cannot confirm.
+        before = proofs.call
+        abort "lost address request was disclosed" unless lifecycle.issue(identifier: holder.email_address, purpose: :confirm).success?
+        abort "proof issued for an address another account owns" unless proofs.call == before
+        abort "address moved to a lost claim" unless holder.reload.email_address == "claim-holder@example.test"
+
+        # Entering the current address withdraws the pending change.
+        abort "withdrawal failed" unless lifecycle.change_email(user: holder, session: holder_session, identifier: holder.email_address).success?
+        abort "pending address survived withdrawal" unless holder.reload.unconfirmed_email.nil?
+
+        # The maintenance pass releases a claim nobody has asked for again, and the job runs the same pass.
+        abort "second change failed" unless lifecycle.change_email(user: other, session: other_session, identifier: "abandoned@example.test").success?
+        abandoned = AddAuthAccountToken.where(user_id: other.id, purpose: "confirm").order(:created_at).last
+        abort "maintenance omitted address claims" unless AddAuth::Rails::Maintenance.call.key?(:address_claims_released)
+        abort "live claim released by maintenance" unless AddAuthAddressClaim.where(user_id: other.id, state: "pending").exists?
+        abandoned.update_columns(expires_at: 1.minute.ago)
+        events = []
+        ActiveSupport::Notifications.subscribed(->(*, payload) { events << payload }, "maintenance.add_auth") { AddAuth::MaintenanceJob.perform_now }
+        abort "maintenance did not release the stale claim" unless events.last.fetch(:address_claims_released) == 1 &&
+          AddAuthAddressClaim.where(user_id: other.id, state: "pending").none?
+        abort "current claims were touched" unless AddAuthAddressClaim.where(state: "current").count >= 1
+
+        # The endpoint spends a budget per account before it runs.
+        AddAuth.configuration.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+        client = ActionDispatch::Integration::Session.new(Rails.application)
+        client.post "/session", params: {email_address: other.email_address, password: "claim-holder-password"}
+        abort "claim client sign-in failed" unless client.response.status == 303
+        statuses = Array.new(6) { client.post "/account/email", params: {email_address: "budget@example.test"}; client.response.status }
+        abort "address change budget missing: \#{statuses.inspect}" unless statuses == [303, 303, 303, 303, 303, 429] && client.response.headers["Retry-After"] == "300"
+        puts "address claim lifetime, disclosure, withdrawal, maintenance and budget verified"
+      RUBY
+      expect(claim_output).to include("address claim lifetime, disclosure, withdrawal, maintenance and budget verified")
+
       # Real Chrome exercises CSRF, no-JS forms, Turbo navigation and both layouts.
       browser_output = host.runner(<<~RUBY)
         require #{File.expand_path("../support/browser", __dir__).inspect}
@@ -256,6 +350,20 @@ RSpec.describe "Account lifecycle in the adopted Rails host" do
           AddAuth.configuration.turbo_enabled = mode == :turbo
           driver = mode == :no_js ? :add_auth_no_js : :add_auth_chrome
           browser = Capybara::Session.new(driver, Rails.application)
+          # The address owner did not register: they replace the password.
+          squatted = "squatted-\#{mode}@example.test"
+          raise "squatted registration failed" unless AddAuth::Rails::Runtime.accounts.register(identifier: squatted, password: "squatters-password").success?
+          message = ActionMailer::Base.deliveries.reverse.find { |mail| mail.to == [squatted] }
+          browser.visit URI.parse(message.body.decoded.scan(%r{https://[^[:space:]<>]+}).first).request_uri
+          raise "replacement form missing" unless browser.has_css?("h2", text: "Didn’t create this account?")
+          browser.fill_in "add_auth-new-password", with: "short"
+          browser.click_button "Set a new password and confirm"
+          raise "weak replacement was not refused in place" unless browser.has_css?("[role=alert]") && browser.has_field?("add_auth-new-password")
+          browser.fill_in "add_auth-new-password", with: "owners-new-password"
+          browser.click_button "Set a new password and confirm"
+          raise "address owner could not replace the password" unless browser.has_css?("h1", text: "Sign in") && browser.has_current_path?("/sign-in")
+          owner = User.find_by!(email_address: squatted)
+          raise "squatter's password survived" if owner.authenticate("squatters-password") || !owner.authenticate("owners-new-password") || !owner.confirmed_at
           email = "ui-\#{mode}@example.test"
           browser.visit "/account/sign-up"
           raise "form missing" unless browser.has_css?("h1", text: "Create an account")
@@ -267,6 +375,10 @@ RSpec.describe "Account lifecycle in the adopted Rails host" do
           message = ActionMailer::Base.deliveries.reverse.find { |mail| mail.to == [email] }
           link = URI.parse(message.body.decoded.scan(%r{https://[^[:space:]<>]+}).first)
           browser.visit link.request_uri
+          browser.fill_in "current_password", with: "not-the-password"
+          browser.click_button "Confirm this email address"
+          raise "wrong password was not refused in place" unless browser.has_css?("[role=alert]", text: "Enter this account’s password") && browser.has_field?("current_password")
+          browser.fill_in "current_password", with: "browser-tested-password"
           browser.click_button "Confirm this email address"
           raise "confirmation navigation failed" unless browser.has_css?("h1", text: "Sign in")
           browser.current_window.resize_to(390, 844)

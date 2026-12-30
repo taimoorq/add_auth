@@ -2,6 +2,7 @@
 
 require "add_auth/rails/ejection"
 require "add_auth/rails/rate_limit_cache"
+require "add_auth/rails/cable"
 
 module AddAuth
   module Rails
@@ -32,6 +33,9 @@ module AddAuth
             end
           end
           check("Include AddAuth::Rails::UserLifecycle in User") { ::User < UserLifecycle }
+          check("Resume sessions in #{Cable::PATH} with #{Cable::RESUME}; the stock lookup refuses every WebSocket") do
+            !Cable.stock?(::Rails.root)
+          end
           check("Set passwords_enabled to true or false") { [true, false].include?(config.passwords_enabled) }
           check("Set turbo_enabled to true or false") { [true, false].include?(config.turbo_enabled) }
           if config.passwords_enabled || defined?(::SessionsController)
@@ -196,7 +200,7 @@ module AddAuth
           end
         end
         if config.challenge_on.any?
-          check("Unknown challenge actions (email proof pages cannot load third-party challenges)") { (config.challenge_on - %i[sign_in email_link reauthenticate passkey_enrollment register account_request provider]).empty? }
+          check("Unknown challenge actions (email proof pages cannot load third-party challenges)") { (config.challenge_on - Core::Intake::CHALLENGE_ACTIONS).empty? }
           check("Configure a challenge provider before setting challenge_on") { !config.challenge.is_a?(Core::Challenge::Null) }
           if ::Rails.env.production?
             check("Configure challenge hostname restrictions") { config.challenge.allowed_hostnames&.any? }

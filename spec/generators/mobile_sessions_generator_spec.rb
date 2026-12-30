@@ -9,7 +9,7 @@ RSpec.describe "Optional mobile sessions in an installed-package host" do
       host = IsolatedHost.new(directory)
       host.install(IsolatedHost.candidate(directory), label: "candidate")
       host.run("generate", "authentication")
-      host.run("generate", "add_auth:session_upgrade")
+      # No separate session_upgrade run: the generator installs what its migration needs.
       host.run("generate", "add_auth:mobile_sessions")
       routes = File.read(File.join(host.root, "config/routes.rb"))
       host.run("generate", "add_auth:mobile_sessions")

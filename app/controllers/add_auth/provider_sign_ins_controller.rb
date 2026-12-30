@@ -19,7 +19,9 @@ module AddAuth
     protect_from_forgery with: :exception, except: :callback
     helper AddAuth::SignInsHelper
     layout "add_auth/authentication"
-    rescue_from AddAuth::Error, with: :provider_unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, with: :provider_unavailable
 
     # This deliberately renders an ordinary confirmation form instead of
     # redirecting to /auth/:provider: OmniAuth 2 accepts a CSRF-protected POST,
@@ -232,6 +234,7 @@ module AddAuth
 
     def provider_unavailable
       @error = "Provider sign-in is temporarily unavailable. Please try again shortly."
+      response.set_header("Retry-After", "60")
       page("failure", status: :service_unavailable)
     end
 

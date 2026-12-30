@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "json"
 require "securerandom"
 
@@ -25,7 +26,7 @@ module AddAuth
           freeze
         end
         private_class_method :new
-        def inspect = "#<AddAuth::Core::AccountLifecycle::NewAccount [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
 
       def self.validate_host_write!(changes:, enabled:)
@@ -83,8 +84,12 @@ module AddAuth
           next unless @policy.allowed?(user, purpose: purpose)
           recipient = recipient_for(user, purpose.to_s)
           next unless recipient
+          hold_pending_address(user) if purpose.to_s == "confirm"
           issue_in_transaction(user: user, purpose: purpose.to_s, recipient: recipient, request_id: request_id)
         end
+        accepted
+      rescue Conflict
+        # The pending address now belongs to another account. Same answer, no mail.
         accepted
       end
 
@@ -98,11 +103,21 @@ module AddAuth
         Result.success(user: user, strategy: purpose.to_sym, credential: (unadopted_providers(user) if purpose.to_s == "confirm"))
       end
 
-      # A first confirmation is the address owner's adoption decision for any
-      # provider binding made before the address was proved. Only an explicit
-      # keep_providers: true preserves those bindings; any other confirmation
-      # revokes them in the same transaction (canonical plan section 18, A1).
-      def consume(token:, purpose:, password: nil, keep_providers: false)
+      # Whether the page for this proof has to ask for the account's password.
+      def password_proof_required?(user:, purpose:)
+        purpose.to_s == "confirm" && !user.confirmed_at && @policy.password_account?(user)
+      end
+
+      # The first address an account proves is the address owner's adoption
+      # decision for every credential made before then, whether the address is
+      # the registered one or a pending change. Whoever registered chose the
+      # password, so the confirmer proves it with current_password or replaces
+      # it with password, which also ends every session and removes passkeys
+      # and provider bindings added before now. For an account with no
+      # password, only an explicit keep_providers: true preserves its provider
+      # bindings; any other confirmation revokes them in the same transaction
+      # (canonical plan section 18, A1).
+      def consume(token:, purpose:, password: nil, current_password: nil, keep_providers: false)
         return failure unless token.is_a?(String) && TOKEN.match?(token) && PURPOSES.include?(purpose.to_s)
         @store.with_token(digest: @digest.digest(token)) do |user, record|
           reason = rejection(user, record, purpose: purpose.to_s)
@@ -110,6 +125,9 @@ module AddAuth
           now = @clock.now
           case purpose.to_s
           when "confirm"
+            adoption = adopt_password(user, current_password: current_password, password: password) unless user.confirmed_at
+            next failure if adoption == false
+            replace_unproved_password(user, password: password, at: now) if adoption == :replaced
             pending = user.unconfirmed_email
             if pending && !pending.empty?
               old_address = user.email_address
@@ -119,16 +137,22 @@ module AddAuth
               @notify.call(user: user, kind: :email_changed, at: now, recipient: old_address)
               @notify.call(user: user, kind: :email_changed, at: now, recipient: pending)
             else
-              @external_bindings.revoke_all_in_transaction(user_id: user.id, at: now) if keep_providers != true && unadopted_providers(user).any?
+              if adoption != :replaced && keep_providers != true && unadopted_providers(user).any?
+                @external_bindings.revoke_all_in_transaction(user_id: user.id, at: now)
+              end
               @store.update_account(user: user, confirmed_at: now)
               provision_account(user)
             end
           when "reset_password"
             next failure unless valid_new_password?(password)
-            @store.replace_password(user: user, password: password)
-            clear_password_lock(user)
-            @store.revoke_authority(user: user, at: now)
-            @notify.call(user: user, kind: :password_changed, at: now)
+            if user.confirmed_at
+              @store.replace_password(user: user, password: password)
+              clear_password_lock(user)
+              @store.revoke_authority(user: user, at: now)
+              @notify.call(user: user, kind: :password_changed, at: now)
+            else
+              replace_unproved_password(user, password: password, at: now)
+            end
           when "unlock"
             @store.update_account(user: user, locked_at: nil, add_auth_locked_until: nil, failed_attempts: 0)
           end
@@ -143,14 +167,23 @@ module AddAuth
         email = normalize(identifier)
         return failure unless email
         with_account_change(user: user, session: session, purpose: :change_email) do |account|
-          next accepted if email == normalize(account.email_address)
-          @store.claim_address(user: account, digest: address_digest(email), address: email, state: "pending")
+          if email == normalize(account.email_address)
+            # Entering the current address withdraws a pending change.
+            unless account.unconfirmed_email.to_s.empty?
+              @store.release_address(user: account, state: "pending")
+              @store.update_account(user: account, unconfirmed_email: nil)
+            end
+            next accepted
+          end
+          @store.claim_address(user: account, digest: address_digest(email), address: email, state: "pending", now: @clock.now)
           @store.update_account(user: account, unconfirmed_email: email)
           issue_in_transaction(user: account, purpose: "confirm", recipient: email)
           accepted
         end
       rescue Conflict
-        failure
+        # A taken address gets the answer a free one gets, and no mail: a signed-in
+        # user learns no more about other accounts than a visitor does.
+        accepted
       end
 
       def change_password(user:, session:, password:)
@@ -199,7 +232,7 @@ module AddAuth
         outcome = @store.create_account(email: email, password: password, profile: attributes, replacing: replacing) do |user|
           raise Conflict unless @policy.allowed?(user, purpose: :confirm)
           yield user if block_given?
-          @store.claim_address(user: user, digest: address_digest(email), address: email, state: "current")
+          @store.claim_address(user: user, digest: address_digest(email), address: email, state: "current", now: @clock.now)
           if immediate
             raise AddAuth::Error, "optional confirmation requires sessions and the provisioning migration" unless @sessions && user.respond_to?(:add_auth_provisioned_at)
             raise RegistrationRejected unless @policy.allowed?(user)
@@ -251,6 +284,36 @@ module AddAuth
           outcome = @policy.allowed?(account, purpose: :manage) ? yield(account) : failure
         end
         authorization.success? ? outcome : authorization
+      end
+
+      # nil when no password decision is needed, true when the confirmer proved
+      # the account's password, :replaced when they chose a new one, and false
+      # otherwise. A wrong current password never falls through to replacement.
+      def adopt_password(user, current_password:, password:)
+        return unless @policy.password_account?(user)
+        if current_password.is_a?(String) && current_password.bytesize <= 1024 && @store.password_matches?(user: user, password: current_password)
+          return true
+        end
+        current_password.nil? && valid_new_password?(password) && :replaced
+      end
+
+      # A new password for an account whose address was never proved retires
+      # everything made before now: sessions, outstanding proofs and
+      # ceremonies, passkeys and provider bindings.
+      def replace_unproved_password(user, password:, at:)
+        @store.replace_password(user: user, password: password)
+        clear_password_lock(user)
+        @store.revoke_authority(user: user, at: at, credentials: true)
+        @external_bindings&.revoke_all_in_transaction(user_id: user.id, at: at)
+        @notify.call(user: user, kind: :password_changed, at: at)
+      end
+
+      # A pending address is held only while a live proof for it exists, so a
+      # fresh proof takes the claim again and yields to a newer owner.
+      def hold_pending_address(user)
+        pending = normalize(user.unconfirmed_email.to_s)
+        return unless pending
+        @store.claim_address(user: user, digest: address_digest(pending), address: pending, state: "pending", now: @clock.now)
       end
 
       def accepted = Result.success(user: nil, strategy: :account_request)

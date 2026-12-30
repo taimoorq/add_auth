@@ -2,8 +2,12 @@
 
 require "rails_helper"
 require "rake"
+require_relative "../../support/error_reports"
 
 RSpec.describe "Mail worker", database: true do
+  include AddAuthErrorReports
+  include ActiveSupport::Testing::TimeHelpers
+
   let!(:user) { User.create!(email_address: "person@example.test", password: "correct-password") }
   let(:service) { AddAuth::Rails::Runtime.email }
 
@@ -71,6 +75,36 @@ RSpec.describe "Mail worker", database: true do
     expect(old.reload.revoked_at).to be_present
     expect(newer.reload.revoked_at).to be_nil
     expect(service.delivery_token(digest: newer.digest)).to be_present
+  end
+
+  it "tells the operator about a permanent rejection without the recipient" do
+    row = issue
+    allow(AddAuth::SignInMailer).to receive(:link).and_raise(Net::SMTPFatalError, "550 5.1.1 <#{user.email_address}>: recipient rejected")
+    events = []
+    reports = nil
+    ActiveSupport::Notifications.subscribed(->(*, payload) { events << payload }, "delivery_failed.add_auth") do
+      reports = error_reports { AddAuth::EmailDeliveryJob.new.perform(row.id) }
+    end
+    expect(events).to eq([{issuance_id: row.id, error: "Net::SMTPFatalError"}])
+    expect(reports.size).to eq(1)
+    expect(reports.first).to include(source: "add_auth.delivery", context: include(issuance_id: row.id))
+    expect(reports.first[:error].message).to eq("mail server permanently rejected a message Net::SMTPFatalError 550")
+    expect(events.inspect + reports.inspect).not_to include(user.email_address)
+  end
+
+  it "emits an event when a request expires before its job runs, and none for a retry that already issued" do
+    events = []
+    ActiveSupport::Notifications.subscribed(->(*, payload) { events << payload }, "request_expired.add_auth") do
+      fresh = AddAuth::Rails::Runtime.encrypt_intake(user.email_address)
+      expired = travel_to(10.minutes.ago) { AddAuth::Rails::Runtime.encrypt_intake(user.email_address) }
+      issued = AddAuth::EmailRequestJob.new
+      issued.perform(fresh)
+      travel_to(10.minutes.from_now) { issued.perform(fresh) }
+      expect(events).to be_empty
+      AddAuth::EmailRequestJob.new.perform(expired)
+    end
+    expect(events).to eq([{job: "AddAuth::EmailRequestJob"}])
+    expect(AddAuthSignInToken.count).to eq(1)
   end
 
   it "skips revoked, consumed, expired and no-longer-eligible intents" do

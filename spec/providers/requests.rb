@@ -75,6 +75,14 @@ RSpec.describe "Provider sign-in preparation", type: :request do
     expect(service).to have_received(:begin_transaction).exactly(30).times
   end
 
+  it "answers a provider outage with a retry hint" do
+    allow(service).to receive(:begin_transaction).and_raise(AddAuth::Error, "synthetic provider outage")
+    post "/sign-in/providers/google_oauth2"
+    expect(response.status).to eq(503)
+    expect(response.headers["Retry-After"]).to eq("60")
+    expect(response.body).to include("temporarily unavailable")
+  end
+
   it "fails a callback that did not pass through the provider correlation middleware" do
     post "/auth/google_oauth2/callback", params: {code: "forged", state: "forged"}
     expect(response).to have_http_status(:unprocessable_entity)

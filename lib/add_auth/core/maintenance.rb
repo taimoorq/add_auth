@@ -6,7 +6,7 @@ module AddAuth
     # returning counts records committed work, never a claim of an empty backlog.
     class Maintenance
       EXPIRING = {ceremony: :ceremonies_deleted, external_transaction: :external_transactions_deleted,
-                  mobile_handoff: :mobile_handoffs_deleted}.freeze
+                  mobile_handoff: :mobile_handoffs_deleted, address_claim: :address_claims_released}.freeze
       def initialize(stores:, options:, enqueue:, clock: Time)
         @stores, @options, @enqueue, @clock = stores, options, enqueue, clock
         unless options.batch_size.is_a?(Integer) && (1..1000).cover?(options.batch_size)

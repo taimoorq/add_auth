@@ -4,7 +4,9 @@ module AddAuth
   class SessionsController < ::ApplicationController
     include Rails::AuthenticationPages
 
-    rescue_from AddAuth::Error, with: :service_unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, with: :service_unavailable
     helper AddAuth::SignInsHelper
     before_action :require_add_auth_authentication
     before_action :private_response

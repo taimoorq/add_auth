@@ -29,9 +29,14 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
     Current.reset
   end
 
+  # The client acts like a same-origin browser form post. A host on Rails 8.2
+  # defaults verifies the Sec-Fetch-Site header and renders no token; earlier
+  # hosts verify the token and ignore the header.
+  def same_origin = {"Sec-Fetch-Site" => "same-origin"}
+
   def csrf(path = "/account/sign-up")
     client.get(path)
-    Nokogiri::HTML(client.response.body).at_css('meta[name="csrf-token"]')["content"]
+    Nokogiri::HTML(client.response.body).at_css('meta[name="csrf-token"]')&.[]("content")
   end
 
   def register(**options)
@@ -39,7 +44,7 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
   end
 
   def signup(**parameters)
-    client.post "/account/sign-up", params: {email_address: email, password: password, authenticity_token: csrf}.merge(parameters)
+    client.post "/account/sign-up", params: {email_address: email, password: password, authenticity_token: csrf}.merge(parameters), headers: same_origin
   end
 
   def proof_for(user, purpose)
@@ -86,10 +91,12 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
     expect(Session.where(user_id: account.id)).to be_empty
     expect(runtime.sessions.start(user: account, method: :password)).to be_nil
     record, token = proof_for(account, :confirm)
-    expect(runtime.accounts.consume(token: token, purpose: :confirm)).to be_success
+    expect(runtime.accounts.consume(token: token, purpose: :confirm)).to be_failure
+    expect(account.reload.confirmed_at).to be_nil
+    expect(runtime.accounts.consume(token: token, purpose: :confirm, current_password: password)).to be_success
     expect(account.reload.confirmed_at).to be_present
     expect(account.provision_count).to eq(1)
-    expect(runtime.accounts.consume(token: token, purpose: :confirm).reason).to eq(:consumed_token)
+    expect(runtime.accounts.consume(token: token, purpose: :confirm, current_password: password).reason).to eq(:consumed_token)
     expect(record.reload.consumed_at).to be_present
   end
 
@@ -162,6 +169,11 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
     signup
     expect(client.response.status).to eq(503)
     expect([User.count, Session.count, AddAuthAddressClaim.count]).to eq(before_counts)
+    # A unique violation in the host's provisioning is the host's failure,
+    # not a duplicate sign-up to answer with "check your email".
+    config.lifecycle.provision = ->(_user) { raise ActiveRecord::RecordNotUnique, "synthetic profile collision" }
+    expect { register }.to raise_error(ActiveRecord::RecordNotUnique)
+    expect([User.count, Session.count, AddAuthAddressClaim.count]).to eq(before_counts)
     config.lifecycle.provision = original
     signup
     expect(client.response.status).to eq(303)
@@ -221,7 +233,7 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
     expect(Session.where(user_id: account.id).count).to eq(1)
     record, token = proof_for(account, :confirm)
     config.lifecycle.confirmation_required = true
-    outcomes = race(2) { runtime.accounts.consume(token: token, purpose: :confirm) }
+    outcomes = race(2) { runtime.accounts.consume(token: token, purpose: :confirm, current_password: password) }
     expect(outcomes.count(&:success?)).to eq(1)
     expect(account.reload.provision_count).to eq(1)
     expect(account.confirmed_at).to be_present
@@ -301,7 +313,10 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
     record, token = proof_for(account, :confirm)
     expect(runtime.accounts.preview(token: token, purpose: :confirm)).to be_success
     expect(account.reload.email_address).to eq(email)
-    expect(runtime.accounts.consume(token: token, purpose: :confirm)).to be_success
+    # A changed address is still this account's first proved address.
+    expect(runtime.accounts.consume(token: token, purpose: :confirm)).to be_failure
+    expect(account.reload.email_address).to eq(email)
+    expect(runtime.accounts.consume(token: token, purpose: :confirm, current_password: password)).to be_success
     expect(account.reload.email_address).to eq(changed)
     expect(account.confirmed_at).to be_present
     expect(account.provision_count).to eq(1)
@@ -327,18 +342,24 @@ RSpec.describe "Installed optional-confirmation lifecycle" do
       ["/sign-in/check-email", :get], ["/reauthenticate/email", :post], ["/reauthenticate/link", :post],
       ["/reauthenticate/link", :get], ["/reauthenticate/check-email", :get]].each do |path, method|
       expect do
-        client.public_send(method, path, params: {purpose: "change_email", email_address: email, authenticity_token: token})
+        client.public_send(method, path, params: {purpose: "change_email", email_address: email, authenticity_token: token}, headers: same_origin)
       end.not_to change { ActiveJob::Base.queue_adapter.enqueued_jobs.length }
       expect(client.response.status).to eq(404), path
     end
   end
 
   it "uses 422 shared HTML and Turbo validation and does not retain submitted passwords" do
+    # Only "taken" is a duplicate. A host's own rule on the address is a
+    # validation failure whether or not the address is registered.
+    blocked = "blocked-#{SecureRandom.hex(4)}@example.test"
+    User.validates :email_address, exclusion: {in: [blocked]}
+    expect(runtime.accounts.register(identifier: blocked, password: password)).to be_failure
+    expect(User.where(email_address: blocked)).to be_empty
     signup(password: "short")
     expect(client.response.status).to eq(422)
     expect(client.response.body).to include(email)
     expect(client.response.body).not_to include('value="short"')
-    client.post "/account/sign-up", params: {email_address: email, password: "short", authenticity_token: csrf}, headers: {"Accept" => "text/vnd.turbo-stream.html"}
+    client.post "/account/sign-up", params: {email_address: email, password: "short", authenticity_token: csrf}, headers: same_origin.merge("Accept" => "text/vnd.turbo-stream.html")
     expect(client.response.status).to eq(422)
     expect(client.response.body).to include('target="add_auth-content"')
     expect(client.response.headers["Cache-Control"]).to include("no-store")

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "bcrypt"
 require "add_auth/core/passwords/bcrypt_support"
 
@@ -32,7 +33,7 @@ module AddAuth
           false
         end
 
-        def inspect = "#<AddAuth::Core::Passwords::LegacyBcrypt [FILTERED]>"
+        include AddAuth::Core::Redacted
 
         private
 

@@ -126,6 +126,7 @@ RSpec.describe "Anonymous passkey availability", type: :request, database: true 
     end
     post "/passkeys/sign-in/options", headers: {"REMOTE_ADDR" => "198.51.100.20"}, as: :json
     expect(response).to have_http_status(429)
+    expect(response.headers["Retry-After"]).to eq("300")
     post "/sign-in/password", params: {email_address: user.email_address, password: "correct-password"}, headers: {"REMOTE_ADDR" => "198.51.100.20"}
     expect(response).to have_http_status(:see_other)
   end

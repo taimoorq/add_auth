@@ -13,6 +13,39 @@ RSpec.describe AddAuth::Core::Intake do
       on_challenge_unavailable: ->(action:) { bypasses << action })
   end
 
+  it "enforces a challenge configured with string action names" do
+    guarded = described_class.new(digest: digest, normalizer: normalizer, limiter: limiter,
+      challenge: AddAuth::Core::Challenge::Test.new(mode: :rejected), challenge_on: %w[sign_in])
+    result = guarded.call(identifier: "person@example.test", ip: "192.0.2.1", action: :sign_in, challenge_token: "token")
+    expect(result).to eq(:challenge_rejected)
+  end
+
+  it "spends one budget per client network and one per account for a signed-in action" do
+    counts = Hash.new(0)
+    counting = ->(key:, limit:) { (counts[key] += 1) <= limit }
+    guarded = described_class.new(digest: digest, normalizer: normalizer, limiter: counting,
+      challenge: AddAuth::Core::Challenge::Test.new, challenge_on: [])
+    spend = ->(ip, account) { guarded.account(ip: ip, account_id: account, action: :change_email) }
+    expect(Array.new(5) { |i| spend.call("192.0.2.#{i}", 7) }).to all(be(true))
+    expect(spend.call("192.0.2.200", 7)).to eq(:rate_limited)
+    expect(spend.call("192.0.2.200", 8)).to be(true)
+    expect(Array.new(29) { |i| spend.call("2001:db8:1:2::#{i + 1}", 100 + i) }).to all(be(true))
+    expect(spend.call("2001:db8:1:2::ffff", 500)).to be(true)
+    expect(spend.call("2001:db8:1:2::abcd", 501)).to eq(:rate_limited)
+    expect(counts.keys.join).not_to include("192.0.2", "2001:db8")
+  end
+
+  it "owns the action list, converts names and refuses unknown or malformed lists" do
+    expect(described_class.challenge_actions(%w[sign_in register] + [:sign_in])).to eq(%i[sign_in register])
+    expect(described_class.challenge_actions(Set[:provider])).to eq([:provider])
+    expect(described_class.challenge_actions([])).to be_frozen
+    expect { described_class.challenge_actions([:signin]) }.to raise_error(ArgumentError, /unknown challenge_on action :signin; available: sign_in/)
+    ["sign_in", nil, {sign_in: true}, :sign_in].each do |value|
+      expect { described_class.challenge_actions(value) }.to raise_error(ArgumentError, /list of actions/)
+    end
+    expect { described_class.challenge_actions([1, nil]) }.to raise_error(ArgumentError, /unknown challenge_on action/)
+  end
+
   it "fails closed when the provider is unavailable" do
     bypasses = []
     result = intake(challenge: AddAuth::Core::Challenge::Test.new(mode: :unavailable), bypasses: bypasses).call(

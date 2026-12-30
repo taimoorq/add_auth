@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 # Optional bridge for a host that uses openid_connect directly rather than
 # OmniAuth. It deliberately accepts an OpenIDConnect::AccessToken obtained by
 # the server-side authorization-code exchange, never `params[:id_token]`.
@@ -43,7 +44,7 @@ module AddAuth
             {issuer: issuer, audience: audience, subject: subject, authenticated_at: authenticated_at, provenance: provenance}
           end
 
-          def inspect = "#<AddAuth::Rails::ProviderLibraries::OpenIdConnect::CallbackResult [FILTERED]>"
+          include AddAuth::Core::Redacted
 
           def self.audience_for(value, expected)
             Array(value).find { |candidate| candidate == expected }

@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require_relative "../support/error_reports"
 
 RSpec.describe "Public sign in", type: :request, database: true do
   include ActiveJob::TestHelper
+  include AddAuthErrorReports
 
   let!(:user) { User.create!(email_address: "person@example.test", password: "correct-password") }
 
@@ -248,6 +250,30 @@ RSpec.describe "Public sign in", type: :request, database: true do
     expect(Session.count).to eq(0)
     user.destroy!
     expect(AddAuthSignInToken.count).to eq(0)
+  end
+
+  it "tells the operator once when a handled failure becomes a 503, with no request data" do
+    store = AddAuth.configuration.rate_limit_store
+    broken = ActiveSupport::Cache::MemoryStore.new
+    allow(broken).to receive(:increment).and_raise(RuntimeError, "cache refused")
+    AddAuth.configuration.rate_limit_store = broken
+    reports = error_reports do
+      post "/sign-in/password", params: {email_address: user.email_address, password: "correct-password"}
+      expect(response).to have_http_status(503)
+      allow(AddAuth::EmailRequestJob).to receive(:perform_later).and_return(false)
+      AddAuth.configuration.rate_limit_store = store
+      post "/sign-in/email", params: {email_address: user.email_address}
+      expect(response).to have_http_status(503)
+    end
+    expect(reports.map { |row| [row[:source], row[:error].class, row[:error].message] }).to eq([
+      ["add_auth.rate_limit", RuntimeError, "cache refused"],
+      ["add_auth.request", AddAuth::Error, "sign-in queue unavailable"]
+    ])
+    expect(reports.last[:context]).to include(controller: "AddAuth::SignInsController", action: "request_link")
+    expect(reports.map { |row| row[:context] }.inspect).not_to include(user.email_address, "correct-password")
+    expect(Session.count).to eq(0)
+  ensure
+    AddAuth.configuration.rate_limit_store = store
   end
 
   it "fails closed with useful HTML during queue and challenge outages" do

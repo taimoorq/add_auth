@@ -109,7 +109,11 @@ raise "conflict burned transaction" unless service.pending(transaction: pending.
 # A conflict after binding/CAS must roll those writes back too. Reserve an address
 # as pending for the existing user while no User has that address yet.
 reserved = "reserved@example.test"
-AddAuthAddressClaim.create!(user_id: user.id, digest: digest.digest("account-address:#{reserved}"), state: "pending")
+reserved_digest = digest.digest("account-address:#{reserved}")
+AddAuthAddressClaim.create!(user_id: user.id, digest: reserved_digest, state: "pending")
+# A pending claim is held only while a live confirmation proof for it exists.
+AddAuthAccountToken.create!(user_id: user.id, digest: digest.digest("reserved-address-proof"), purpose: "confirm",
+  address_digest: reserved_digest, account_version: "fixture", request_id: SecureRandom.uuid, expires_at: clock.now + 600)
 pending, reserved_proof = issue.call("reserved-address-subject")
 before = counts.call
 register.call(reserved, reserved_proof)
@@ -124,7 +128,7 @@ begin
   accounts_store.create_account(email: "retry@example.test", password: nil, profile: profile) do |account|
     registration = AddAuth::Core::AccountLifecycle::NewAccount.send(:new, user: account)
     service.bind_new_account_in_transaction(registration: registration, evidence: retry_proof)
-    accounts_store.claim_address(user: account, digest: digest.digest("account-address:retry@example.test"), address: "retry@example.test", state: "current")
+    accounts_store.claim_address(user: account, digest: digest.digest("account-address:retry@example.test"), address: "retry@example.test", state: "current", now: clock.now)
     accounts.send(:issue_in_transaction, user: account, purpose: "confirm", recipient: "retry@example.test")
     raise "simulated post-bind failure"
   end

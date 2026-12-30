@@ -9,7 +9,9 @@ module AddAuth
     before_action :require_mobile_feature
     before_action :require_native_feature, only: %i[apple_challenge apple apple_enroll]
     before_action :require_mobile_session, except: %i[create exchange apple_challenge apple apple_enroll]
-    rescue_from AddAuth::Error, ActiveRecord::ActiveRecordError, with: :unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, ActiveRecord::ActiveRecordError, with: :unavailable
 
     def create
       result = Rails::Runtime.mobile_authentication.password(identifier: params[:email_address], password: params[:password],

@@ -16,7 +16,8 @@ RSpec.describe "Upgrade from the published AddAuth package" do
       "c66189b571c2acc47ef9574c045359956a97bf734692f28d29749aef8b2c8673" => "0.2.2",
       "41944086bd4414e16a0db3da95caf6e5e1e09eb92369f4572d6309ee92e6c9a0" => "0.3.0",
       "ae42155d2fda96a44af691ec32ed3d4a6ccb7ae3ecfb246ebc8cd3e14e0ad008" => "0.4.0",
-      "4dd3531b92c6d661f6521b4bbb45b2b3f79f8d784969a1434d7ff6205a098bb4" => "0.5.0"
+      "4dd3531b92c6d661f6521b4bbb45b2b3f79f8d784969a1434d7ff6205a098bb4" => "0.5.0",
+      "aa21088c22278ae64b5b684afac424ebfc73bb84c974bf2876f7ba17083504c7" => "0.5.1"
     }
     checksum = Digest::SHA256.file(baseline).hexdigest
     expect(published).to have_key(checksum)

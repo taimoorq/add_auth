@@ -5,10 +5,26 @@ require "add_auth/core/rate_limit"
 module AddAuth
   module Core
     class Intake
+      # The one list of actions a challenge can guard.
+      CHALLENGE_ACTIONS = %i[sign_in email_link reauthenticate passkey_enrollment register account_request provider].freeze
+
+      # Actions are compared as symbols. A list of strings, such as one read from
+      # ENV or YAML, would otherwise match nothing and switch the challenge off
+      # without a word, so names are converted and unknown ones are refused.
+      def self.challenge_actions(actions)
+        raise ArgumentError, "challenge_on must be a list of actions" unless actions.is_a?(Array) || actions.is_a?(Set)
+        names = actions.map { |action| action.is_a?(String) ? action.to_sym : action }
+        unknown = names - CHALLENGE_ACTIONS
+        unless unknown.empty?
+          raise ArgumentError, "unknown challenge_on action #{unknown.map(&:inspect).join(", ")}; available: #{CHALLENGE_ACTIONS.join(", ")}"
+        end
+        names.uniq.freeze
+      end
+
       def initialize(digest:, normalizer:, limiter:, challenge:, challenge_on:, challenge_when_unavailable: :closed,
         on_challenge_unavailable: nil)
         @digest, @normalizer, @limiter = digest, normalizer, limiter
-        @challenge, @challenge_on = challenge, challenge_on
+        @challenge, @challenge_on = challenge, self.class.challenge_actions(challenge_on)
         @challenge_when_unavailable = challenge_when_unavailable.to_sym
         unless %i[closed open].include?(@challenge_when_unavailable)
           raise ArgumentError, "challenge_when_unavailable must be :closed or :open"
@@ -35,6 +51,15 @@ module AddAuth
       def anonymous(ip:, action:, challenge_token: nil, budget: action)
         return :rate_limited unless ip_budget?(ip, budget)
         verify_challenge(ip: ip, action: action, challenge_token: challenge_token) || true
+      end
+
+      # A signed-in action that sends mail or reserves something. One budget per
+      # client network and one per account, so neither many accounts behind one
+      # client nor one account behind many clients earns more.
+      def account(ip:, account_id:, action:)
+        return :rate_limited unless ip_budget?(ip, action)
+        return :rate_limited unless @limiter.call(key: @digest.digest("account:#{account_id}:#{action}"), limit: 5)
+        true
       end
 
       # Counted per IPv4 address or IPv6 /64, so rotating addresses inside one

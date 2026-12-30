@@ -1,7 +1,6 @@
 # Publishes to RubyGems via Trusted Publishing (OIDC) -- no API key is ever
 # stored in this repo or in RubyGems credentials. See
-# https://guides.rubygems.org/trusted-publishing/ and the workspace repo's
-# AGENTS.md "Publishing and supply chain" section for why this is preferred
+# https://guides.rubygems.org/trusted-publishing/ for why this is preferred
 # over a long-lived RUBYGEMS_API_KEY secret.
 #
 # Filename, repository owner/name, and the "release" environment below must
@@ -61,7 +60,7 @@ jobs:
           persist-credentials: false
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - name: Set up Ruby
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           bundler-cache: false
           ruby-version: "3.4"

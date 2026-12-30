@@ -13,6 +13,10 @@ module AddAuth
       source_root File.expand_path("templates", __dir__)
       def self.next_migration_number(dirname) = ::ActiveRecord::Generators::Base.next_migration_number(dirname)
 
+      # The mobile session constraint names columns that session_upgrade adds,
+      # so that migration has to exist, and come first.
+      def dependencies = invoke("add_auth:session_upgrade")
+
       def persistence
         unless Dir[File.join(destination_root, "db/migrate/*_add_add_auth_mobile_sessions.rb")].any?
           migration_template "add_add_auth_mobile_sessions.rb.tt", "db/migrate/add_add_auth_mobile_sessions.rb"

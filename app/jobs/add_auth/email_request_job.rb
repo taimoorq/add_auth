@@ -15,6 +15,8 @@ module AddAuth
       context = payload.is_a?(Hash) ? payload.slice("session_id", "session_digest", "authentication_purpose").symbolize_keys : {}
       Rails::Runtime.email(purpose: purpose).issue(identifier: identifier, request_id: job_id, browser_digest: browser_digest, **context) if identifier
       record = ::AddAuthSignInToken.find_by(request_id: job_id)
+      # An intake older than its five-minute seal cannot be read, so no mail goes out.
+      ActiveSupport::Notifications.instrument("request_expired.add_auth", job: self.class.name) if payload.nil? && record.nil?
       EmailDeliveryJob.perform_later(record.id) if record
     end
   end

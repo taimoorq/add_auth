@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 module AddAuth
   module Core
     module Challenge
@@ -52,7 +53,8 @@ module AddAuth
           raise NotImplementedError, "#{self.class} must implement #verify"
         end
 
-        def inspect = "#<#{self.class} [FILTERED]>"
+        include AddAuth::Core::Redacted
+
         attr_reader :allowed_hostnames
 
         private

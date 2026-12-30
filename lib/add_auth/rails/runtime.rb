@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "add_auth/rails/rate_limit_cache"
+require "add_auth/rails/failures"
 
 require "uri"
 require "add_auth/rails/stores/sessions"
@@ -40,16 +41,14 @@ module AddAuth
         invalidator = if defined?(::AddAuthExternalIdentity) && ::AddAuthExternalIdentity.table_exists?
           ->(user_id:, at:) { Core::ExternalIdentities.invalidate_credentials_in_transaction(store: external_identity_store, user_id: user_id, at: at) }
         end
-        Stores::Authority.new(user_model: ::User, session_model: ::Session, token_models: tokens, ceremony_models: ceremonies, external_invalidator: invalidator)
+        enrolled = (defined?(::AddAuthCredential) && ::AddAuthCredential.table_exists?) ? [::AddAuthCredential] : []
+        Stores::Authority.new(user_model: ::User, session_model: ::Session, token_models: tokens, ceremony_models: ceremonies,
+          credential_models: enrolled, external_invalidator: invalidator)
       end
 
       def external_identity_store
         require "add_auth/rails/stores/external_identities"
         Stores::ExternalIdentities.new(user_model: ::User, identity_model: ::AddAuthExternalIdentity, transaction_model: ::AddAuthExternalTransaction)
-      end
-
-      def external_provider(id)
-        config.external_identities.provider(id) if config.external_identities.enabled
       end
 
       def external_reauthentication? = config.external_identities.enabled && config.external_identities.providers.any?(&:reauthentication?)
@@ -116,8 +115,8 @@ module AddAuth
         job = ::AddAuth::AccountRequestJob.perform_later(encrypt_intake(identifier: identifier, purpose: purpose))
         raise AddAuth::Error, "account request queue unavailable" unless job
         job
-      rescue
-        raise AddAuth::Error, "account request queue unavailable", cause: nil
+      rescue => error
+        Failures.replace(error, "account request queue unavailable", source: "add_auth.queue")
       end
 
       def account_proof_url(token, purpose:)
@@ -340,8 +339,8 @@ module AddAuth
         job = ::AddAuth::EmailRequestJob.perform_later(encrypt_intake(payload))
         raise AddAuth::Error, "sign-in queue unavailable" unless job
         job
-      rescue
-        raise AddAuth::Error, "sign-in queue unavailable", cause: nil
+      rescue => error
+        Failures.replace(error, "sign-in queue unavailable", source: "add_auth.queue")
       end
 
       def encrypt_intake(identifier)
@@ -369,8 +368,8 @@ module AddAuth
         Core::RateLimit.new(counter: ->(key:, expires_in:) {
           rate_limit_cache.increment(key, 1, expires_in: expires_in, initial: 0)
         }).call(key: key, limit: limit)
-      rescue
-        raise AddAuth::Error, "rate limit store unavailable", cause: nil
+      rescue => error
+        Failures.replace(error, "rate limit store unavailable", source: "add_auth.rate_limit")
       end
 
       def rate_limit_cache = RateLimitCache.validate!(config.rate_limit_store || ::Rails.cache)

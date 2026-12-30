@@ -25,6 +25,15 @@ RSpec.describe AddAuth::Configuration do
     expect(configuration.session_token_digest.matches?(override.digest("token"), "token")).to be(true)
   end
 
+  it "converts challenge action names and refuses unknown ones instead of matching nothing" do
+    configuration.challenge_on = %w[sign_in email_link]
+    expect(configuration.challenge_on).to eq(%i[sign_in email_link])
+    expect(configuration.challenge_on).to be_frozen
+    expect { configuration.challenge_on = [:sign_up] }.to raise_error(ArgumentError, /unknown challenge_on action :sign_up/)
+    expect { configuration.challenge_on = "sign_in" }.to raise_error(ArgumentError, /list of actions/)
+    expect(configuration.challenge_on).to eq(%i[sign_in email_link])
+  end
+
   it "accepts only explicit challenge outage policies" do
     configuration.challenge_when_unavailable = :open
     expect(configuration.challenge_when_unavailable).to eq(:open)

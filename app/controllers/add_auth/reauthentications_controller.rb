@@ -12,7 +12,9 @@ module AddAuth
     before_action :require_add_auth_authentication, except: %i[link confirm]
     before_action :load_purpose, only: %i[new password request_link check_email]
     protect_from_forgery with: :exception
-    rescue_from AddAuth::Error, "ActiveJob::EnqueueError", with: :service_unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, "ActiveJob::EnqueueError", with: :service_unavailable
 
     def new = page("form")
 

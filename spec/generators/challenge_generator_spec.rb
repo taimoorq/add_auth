@@ -63,5 +63,29 @@ RSpec.describe "Generated challenge production configuration" do
         expect(AddAuth.configuration.challenge).to equal(previous)
       end
     end
+
+    it "lets an image build boot without #{provider} keys and refuses anything it would serve" do
+      Dir.mktmpdir("add-auth-challenge-") do |root|
+        AddAuth::Generators::ChallengeGenerator.start([provider], destination_root: root, quiet: true)
+        config = AddAuth.configuration
+        previous = [config.challenge, config.challenge_on, config.challenge_when_unavailable]
+        allow(Rails.env).to receive(:production?).and_return(true)
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("#{provider.upcase}_SITE_KEY").and_return(nil)
+        allow(ENV).to receive(:[]).with("#{provider.upcase}_SECRET_KEY").and_return(nil)
+        allow(ENV).to receive(:[]).with("SECRET_KEY_BASE_DUMMY").and_return("1")
+        expect { load(File.join(root, "config/initializers/add_auth_challenge.rb")) }.not_to raise_error
+        expect(config.challenge).to be_a(AddAuth::Core::Challenge::Unconfigured)
+        expect(config.challenge_when_unavailable).to eq(:closed)
+        expect(config.challenge.verify(token: "anything", remote_ip: "203.0.113.9", action: :sign_in)).to be_unavailable
+        expect([config.challenge.site_key, config.challenge.script_url]).to eq([nil, nil])
+        intake = AddAuth::Core::Intake.new(digest: AddAuth::Core::Digest::Hmac.new(salt: "build", secret: "s" * 64),
+          normalizer: ->(value) { value }, limiter: ->(**) { true }, challenge: config.challenge,
+          challenge_on: config.challenge_on, challenge_when_unavailable: config.challenge_when_unavailable)
+        expect(intake.call(identifier: "person@example.test", ip: "203.0.113.9", action: :sign_in, challenge_token: "anything")).to eq(:challenge_unavailable)
+      ensure
+        config.challenge, config.challenge_on, config.challenge_when_unavailable = previous if previous
+      end
+    end
   end
 end

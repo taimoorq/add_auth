@@ -16,6 +16,7 @@ jobs:
   test:
     name: "Ruby ${{ matrix.ruby }} / Rails ${{ matrix.rails }} / ${{ matrix.suite }}"
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -30,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         # Oldest Ruby remains security-supported; keep floors/required gates aligned.
-        ruby: ["3.3", "3.4", "4.0"]
+        ruby: ["3.3", "3.4", "4.0", "4.1"]
         rails: ["8_0", "8_1"]
         suite: [product, migration, providers]
         include:
@@ -49,7 +50,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -73,10 +74,11 @@ jobs:
     needs: test
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        ruby: ["3.3", "3.4", "4.0"]
+        ruby: ["3.3", "3.4", "4.0", "4.1"]
     env:
       ADD_AUTH_CI_DEPENDENCY_RESULT: ${{ needs.test.result }}
     steps:
@@ -96,6 +98,7 @@ jobs:
   postgres-shards:
     name: "PostgreSQL / Rails ${{ matrix.rails }} / ${{ matrix.suite }}"
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -135,7 +138,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: "3.4"
           bundler-cache: true
@@ -158,6 +161,7 @@ jobs:
     needs: postgres-shards
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       ADD_AUTH_CI_DEPENDENCY_RESULT: ${{ needs.postgres-shards.result }}
     steps:
@@ -177,22 +181,15 @@ jobs:
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: "3.4"
           bundler-cache: true
       - name: bundler-audit
-        run: |
-          gem install bundler-audit
-          bundler-audit check --update
-          for rails in 8_0 8_1; do
-            for profile in rails devise_rails providers_rails; do
-              BUNDLE_GEMFILE="gemfiles/${profile}_${rails}.gemfile" bundle install
-              bundler-audit check --gemfile-lock "gemfiles/${profile}_${rails}.gemfile.lock"
-            done
-          done
+        run: bash .github/scripts/dependency_audit.sh

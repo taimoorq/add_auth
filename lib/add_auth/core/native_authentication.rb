@@ -1,12 +1,20 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "securerandom"
 
 module AddAuth
   module Core
     class NativeAuthentication
-      Challenge = Struct.new(:id, :nonce, :expires_at) do
-        def inspect = "#<AddAuth::Core::NativeAuthentication::Challenge [FILTERED]>"
+      class Challenge
+        include Redacted
+
+        attr_reader :id, :nonce, :expires_at
+
+        def initialize(id:, nonce:, expires_at:)
+          @id, @nonce, @expires_at = id, nonce, expires_at
+          freeze
+        end
       end
 
       def initialize(external_identities:, profile:, providers:, intake:, verify:, accounts: nil)

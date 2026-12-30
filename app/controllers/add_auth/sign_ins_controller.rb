@@ -9,7 +9,9 @@ module AddAuth
     helper AddAuth::SignInsHelper
     before_action :private_response
     protect_from_forgery with: :exception
-    rescue_from AddAuth::Error, "ActiveJob::EnqueueError", with: :service_unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, "ActiveJob::EnqueueError", with: :service_unavailable
 
     def new
       page("form")

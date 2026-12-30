@@ -159,8 +159,7 @@ module AddAuth
           grant = @sessions.rotate_in_transaction(user: user, session: initial.session, grant: proof.credential)
           raise AddAuth::Error, "recovery could not finalize" unless grant
           # Preserve the transaction writer's exact newly created row identity.
-          grant.session = @store.refresh_session(initial.session)
-          grant
+          Sessions::Grant.new(session: @store.refresh_session(initial.session), bearer: grant.bearer)
         end
 
         def delivery_details(user, record)

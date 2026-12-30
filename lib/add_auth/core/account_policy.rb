@@ -57,16 +57,16 @@ module AddAuth
       # brute-force lock gates only the password method (plan section 18, A2).
       def account_locked?(user) = locked?(user) && !self.class.automatic_lock?(user, now: @clock.now)
 
+      def password_account?(user)
+        value(user, :password_digest).is_a?(String) && !user.password_digest.empty?
+      end
+
       def self.automatic_lock?(user, now:)
         read = ->(name) { user.public_send(name) if user.respond_to?(name) }
         !!(read.call(:locked_at) && !read.call(:add_auth_manual_lock) && read.call(:add_auth_locked_until) && read.call(:add_auth_locked_until) > now)
       end
 
       private
-
-      def password_account?(user)
-        value(user, :password_digest).is_a?(String) && !user.password_digest.empty?
-      end
 
       def available?(user)
         user && @eligible.call(user) == true &&

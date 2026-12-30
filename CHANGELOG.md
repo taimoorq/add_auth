@@ -2,6 +2,87 @@
 
 ## Unreleased
 
+Security hardening; upgrading will be recommended. Review the upgrade notes
+before deploying, and refresh the ejected accounts controller, account views
+and passkey script through the normal review process.
+
+### Upgrade notes
+
+- **First confirmation asks for the account's password.** The first time an
+  account proves an address, the confirmation page asks for the password
+  chosen at sign-up, or lets the address owner choose a new one. Choosing a new
+  one ends every session and removes passkeys and sign-in providers added
+  before confirmation. Accounts created through a provider keep the existing
+  keep-or-remove choice. An ejected accounts controller must pass the new
+  `current_password` parameter and an ejected `accounts/_proof` view needs the
+  new fields; doctor reports both as changed upstream.
+- **Action Cable.** `ApplicationCable::Connection` must resume sessions with
+  `AddAuth::Rails.resume_session(cookies)`. Run
+  `bin/rails generate add_auth:session_upgrade` again to rewrite the stock
+  lookup; a customised file is left alone and pointed out, and doctor reports a
+  connection that still uses the stock lookup.
+- **Rails is capped below 8.2.** The gem now requires `rails >= 8.0, < 8.2`.
+  The ceiling moves in a release tested on the next Rails line.
+- **`challenge_on` is validated.** Unknown action names raise at configuration
+  time and strings are converted to symbols. The stored list is frozen: assign
+  a new list instead of appending to it.
+- **Email change.** Asking to change to an address that is already in use now
+  answers like any other request and sends nothing. Requests are limited per
+  client network and per account.
+- **Host test suites.** Call `AddAuth::Testing.transactional_tests!` once in
+  the test setup of a suite that uses Rails transactional tests.
+
+### Security
+
+- A mailbox proof alone no longer confirms an account that has a password, and
+  a password reset on a never-confirmed account also removes passkeys and
+  sign-in providers added before it.
+- A pending address change holds its claim on the new address only while its
+  confirmation link is live.
+- Objects that carry a session bearer, challenge or handoff secret render as
+  filtered in `to_s`, `inspect`, `pp` and JSON.
+- Session attributes are computed by AddAuth; a caller can only describe the
+  client's address and user agent.
+- The parameter filter matches short protocol names such as `code` and `state`
+  exactly, so host fields such as `postal_code` are no longer masked.
+
+### Added
+
+- Ruby 4.1 support. Rails 8.0 hosts on Ruby 4.1 need `json < 3.0`, which the
+  gem already declares.
+- `AddAuth::MaintenanceJob` runs the maintenance pass from a job scheduler;
+  `bin/rails add_auth:deliver_pending` is unchanged. The pass also releases
+  address claims whose confirmation link has lapsed and reports
+  `address_claims_released`.
+- Handled failures reach Rails' error reporter and the log, with no request
+  data. A permanently rejected message emits `delivery_failed.add_auth`, and a
+  request whose encrypted intake expired before its job ran emits
+  `request_expired.add_auth`.
+- `add_auth:passkeys --no-email-link` leaves email-link sign-in as configured.
+  `add_auth:mobile_sessions` now installs the session upgrade it depends on.
+- A generated captcha initializer lets an image build boot without provider
+  keys when `SECRET_KEY_BASE_DUMMY` is set, and refuses every guarded request
+  in that state. A production server without keys still fails to boot.
+
+### Changed
+
+- Resuming a session no longer takes the account lock or writes on every
+  request; `last_seen_at` is updated at most once a minute. Host callbacks on
+  `Session` do not run for that update.
+- A unique violation raised by a host's provisioning callback during sign-up
+  is raised instead of being answered as a duplicate address, and a host
+  validation on the address is shown as a validation failure.
+- Provider and passkey responses with status 429 or 503 carry `Retry-After`.
+- Every bundled page sets its own document title.
+
+### Fixed
+
+- reCAPTCHA v2 waits for Google's script to be ready before rendering.
+- The passkey script no longer shows raw browser or parser error text, and its
+  cancel URL is a Stimulus value.
+
+### Earlier in this cycle
+
 - Per-IP rate limits count each IPv4 address or IPv6 /64 as one client on every
   protected endpoint, as the passkey limit already did. IPv4 counters are
   unchanged.

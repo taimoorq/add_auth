@@ -99,6 +99,7 @@ RSpec.describe "Optional signup in Chrome", browser: true do
       expect(mail).to be_present
       browser.visit URI.parse(mail.body.decoded.scan(%r{https://[^[:space:]<>]+}).first).request_uri
       expect(account.reload.email_address).to eq(email)
+      browser.fill_in "current_password", with: "browser-reset-password"
       browser.click_button "Confirm this email address"
       expect(browser).to have_current_path("/sign-in")
       expect(account.reload.email_address).to eq(changed)

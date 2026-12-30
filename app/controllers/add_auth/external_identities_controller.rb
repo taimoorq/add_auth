@@ -11,7 +11,9 @@ module AddAuth
     protect_from_forgery with: :exception
     helper AddAuth::SignInsHelper
     layout "add_auth/authentication"
-    rescue_from AddAuth::Error, with: :unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, with: :unavailable
 
     def index
       load_identities
@@ -50,6 +52,7 @@ module AddAuth
 
     def unavailable
       @error = "External sign-in is temporarily unavailable."
+      response.set_header("Retry-After", "60")
       page("unavailable", status: :service_unavailable)
     end
   end

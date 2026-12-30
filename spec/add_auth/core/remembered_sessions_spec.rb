@@ -27,6 +27,10 @@ RSpec.describe "Remembered browser session policy" do
       row = rows.find { |candidate| lookup[:digest] ? candidate.token_digest == lookup[:digest] : candidate.id == lookup[:id] }
       block.call(user, row)
     end
+    allow(store).to receive(:read_session) do |digest:|
+      [user, rows.find { |candidate| candidate.token_digest == digest }]
+    end
+    allow(store).to receive(:touch) { |row, at:, **| row.last_seen_at = at }
     allow(store).to receive(:create) do |user:, **attributes|
       row = session_type.new(**attributes, id: rows.length + 1, user_id: user.id)
       rows << row
@@ -50,6 +54,19 @@ RSpec.describe "Remembered browser session policy" do
     expect(sessions.resume(signed_value: ordinary.bearer)).to be_nil
     expect(sessions.list(user: user).map(&:id)).to eq([remembered.session.id])
     expect(sessions.resume(signed_value: remembered.bearer)).not_to be_nil
+  end
+
+  it "lets a caller describe the client and nothing else about the session" do
+    grant = sessions.start(user: user, method: :password, ip_address: "203.0.113.9", user_agent: "Browser",
+      token_digest: "chosen-by-caller", expires_at: now + 10 * 365 * 86_400, authenticated_with: "passkey",
+      authenticated_at: now - 86_400, last_seen_at: now + 86_400, remembered: true, idle_timeout: 10 * 365 * 86_400, revoked_at: nil)
+    row = grant.session
+    expect([row.ip_address, row.user_agent]).to eq(["203.0.113.9", "Browser"])
+    expect(row.token_digest).to eq(digest.digest(grant.bearer))
+    expect(row.authenticated_with).to eq("password")
+    expect([row.authenticated_at, row.last_seen_at, row.expires_at]).to eq([now, now, now + 43_200])
+    expect(row.remembered).to be(false)
+    expect(row.idle_timeout).to eq(sessions.start(user: user, method: :password).session.idle_timeout)
   end
 
   it "honors exact idle and absolute expiry and server-side revocation" do

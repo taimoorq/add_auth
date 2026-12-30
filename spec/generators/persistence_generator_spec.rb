@@ -6,6 +6,7 @@ require "open3"
 require "rbconfig"
 require "rubygems/package"
 require "rubygems/installer"
+require_relative "../support/host_rails"
 
 RSpec.describe "Persistence generator in a fresh Rails host" do
   it "generates, migrates and boots a real host without replacing sessions or custom models" do
@@ -40,7 +41,7 @@ RSpec.describe "Persistence generator in a fresh Rails host" do
       # Give the scratch host its own Gemfile and lockfile, including Bundler's
       # original environment used by Rails' `bundle add bcrypt` subprocess.
       host_bundle = File.join(host, "Gemfile")
-      File.write(host_bundle, %(source "https://rubygems.org"\ngem "add_auth", path: #{installed.full_gem_path.inspect}\ngem "rails", "=#{Rails.version}"\ngem "sqlite3", ">= 2.1"\ngem "puma"\n))
+      File.write(host_bundle, %(source "https://rubygems.org"\ngem "add_auth", path: #{installed.full_gem_path.inspect}\n#{AddAuthHostRails.gemfile_lines}\ngem "sqlite3", ">= 2.1"\ngem "puma"\n))
       environment["BUNDLE_GEMFILE"] = host_bundle
       environment["BUNDLER_ORIG_BUNDLE_GEMFILE"] = host_bundle
       environment["BUNDLE_LOCKFILE"] = "#{host_bundle}.lock"
@@ -53,7 +54,9 @@ RSpec.describe "Persistence generator in a fresh Rails host" do
       expect(File.binread(development_lockfile)).to eq(development_lock)
       # Exercise session-only adoption before any email model or table exists,
       # then restore the host files to retain the persistence-only checks below.
-      session_only_paths = %w[app/models/user.rb app/models/session.rb app/controllers/application_controller.rb config/routes.rb]
+      cable_path = "app/channels/application_cable/connection.rb"
+      expect(File.read(File.join(host, cable_path))).to include("Session.find_by(id: cookies.signed[:session_id])")
+      session_only_paths = %w[app/models/user.rb app/models/session.rb app/controllers/application_controller.rb config/routes.rb] + [cable_path]
       originals = session_only_paths.to_h { |path| [path, File.binread(File.join(host, path))] }
       run.call("generate", "add_auth:session_upgrade")
       run.call("db:prepare")
@@ -106,7 +109,11 @@ RSpec.describe "Persistence generator in a fresh Rails host" do
       controller_path = File.join(host, "app/controllers/sessions_controller.rb")
       original_controller = File.read(controller_path)
       run.call("generate", "add_auth:session_upgrade")
+      upgraded_cable = File.read(File.join(host, cable_path))
+      expect(upgraded_cable.scan("AddAuth::Rails.resume_session(cookies)").length).to eq(1)
+      expect(upgraded_cable).not_to include("Session.find_by(id:")
       run.call("generate", "add_auth:session_upgrade")
+      expect(File.read(File.join(host, cable_path))).to eq(upgraded_cable)
       File.open(initializer, "a") { |file| file.puts "AddAuth.configuration.rate_limit_store = ActiveSupport::Cache::MemoryStore.new" }
       run.call("db:migrate")
       expect(File.read(controller_path)).to eq(original_controller)
@@ -118,8 +125,29 @@ RSpec.describe "Persistence generator in a fresh Rails host" do
         end
         client.post "/session", params: {email_address: "host@example.test", password: "correct-password"}
         abort "session-only sign-in failed" unless client.response.status == 303
+        # The upgraded Action Cable connection identifies the signed-in browser from the same cookie.
+        client.get "/sessions"
+        cookie = client.request.env.fetch("HTTP_COOKIE")
+        # Action Cable's constructor differs between Rails lines; connect needs only the cookie jar and a logger.
+        connect = lambda do
+          environment = Rails.application.env_config.merge(Rack::MockRequest.env_for("/cable", "HTTP_COOKIE" => cookie))
+          jar = ActionDispatch::Request.new(environment).cookie_jar
+          connection = ApplicationCable::Connection.allocate
+          connection.define_singleton_method(:cookies) { jar }
+          connection.define_singleton_method(:logger) { Rails.logger }
+          connection.connect
+          connection.current_user
+        end
+        abort "cable did not identify the signed-in user" unless connect.call == User.find_by!(email_address: "host@example.test")
         client.post "/sessions/revoke-all", params: {password: "correct-password"}
         abort "session-only revoke-all failed" unless client.response.status == 303
+        refused = begin
+          connect.call
+          false
+        rescue ActionCable::Connection::Authorization::UnauthorizedError
+          true
+        end
+        abort "cable accepted a revoked session" unless refused
         client.follow_redirect!
         abort "session-only sign-in destination missing" unless client.response.status == 200
         abort "disabled email form shown" if client.response.body.include?("Send sign-in link")

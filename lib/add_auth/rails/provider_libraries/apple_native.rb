@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 # Optional adapter: the host installs and requires ruby-jwt. No OAuth strategy,
 # global library setting or provider credential storage is introduced.
 module AddAuth
@@ -41,7 +42,7 @@ module AddAuth
             {issuer: ISSUER, audience: @configuration.audience, subject: @subject, provenance: "ruby-jwt/apple-native-v1"}
           end
 
-          def inspect = "#<AddAuth::Rails::ProviderLibraries::AppleNative::CallbackResult [FILTERED]>"
+          include AddAuth::Core::Redacted
         end
 
         class Verifier

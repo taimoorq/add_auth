@@ -41,6 +41,10 @@ module AddAuth
 
     def inspect = "#<AddAuth::Result success=#{success?} strategy=#{strategy.inspect} reason=#{reason.inspect}>"
 
+    # A Result can hold a user, a session and a bearer. Encoding it gives the
+    # outcome only, never those objects.
+    def as_json(*) = {"success" => success?, "strategy" => strategy&.to_s, "reason" => reason&.to_s}
+
     private
 
     def initialize(success:, user: nil, strategy: nil, credential: nil, reason: nil, session: nil, grant: nil)

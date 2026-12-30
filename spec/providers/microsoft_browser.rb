@@ -32,7 +32,7 @@ RSpec.describe "Microsoft OIDC installed-package browser acceptance" do
     it "signs into the original UUID with Turbo #{turbo} and JavaScript #{javascript}, then rejects replay" do
       @fixture.start(javascript: javascript, turbo: turbo)
       result = @fixture.submit
-      expect(result).to include("strategy_version" => "0.8.0", "user_type" => "uuid", "turbo" => turbo,
+      expect(result).to include("strategy_version" => "0.9.0", "user_type" => "uuid", "turbo" => turbo,
         "failure_handler_unchanged" => true, "validator_unchanged" => true, "methods_unchanged" => true,
         "owner_email" => "original-owner@example.test", "identity_owner" => "ac782247-7da0-4c52-903f-234fcc409640", "users_count" => 2)
       expect(result.fetch("sessions")).to eq([["ac782247-7da0-4c52-903f-234fcc409640", "external_identity"]])

@@ -612,9 +612,11 @@ Enable bounded [Devise migration](https://addauthgem.com/migrating-from-devise/)
 [account lifecycle](https://addauthgem.com/account-lifecycle/),
 [provider sign-in](https://addauthgem.com/omniauth/) and
 [Android/iOS sessions](https://addauthgem.com/mobile-authentication/) independently.
-Provider protocol handling stays with maintained libraries. Native sessions use
-finite expiry; the verified profile is 30 days absolute and 14 days idle, with
-fresh sign-in after expiry. Refresh-token families are not included.
+Provider protocol handling stays with maintained libraries, so keep them
+current: `omniauth_openid_connect` needs 0.8.2 or later, which fixes two ID-token
+verification flaws. Native sessions use finite expiry; the verified profile is
+30 days absolute and 14 days idle, with fresh sign-in after expiry.
+Refresh-token families are not included.
 
 Migration evidence covers the documented Devise 5.0.4 source profiles, including
 integer and UUID accounts; it does not establish universal Devise-module parity.

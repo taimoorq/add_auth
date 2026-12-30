@@ -71,4 +71,15 @@ RSpec.describe "Microsoft OIDC installed-package browser acceptance" do
       expect(@fixture.browser.find_element(tag_name: "body").text).to eq("Host OAuth failure landing")
     end
   end
+
+  it "refuses a callback that carries a nonce parameter before the protocol library exchanges its code" do
+    @fixture.start
+    result = @fixture.submit("nonce" => "caller-supplied-nonce")
+    expect(result.fetch("sessions")).to be_empty
+    expect(result.fetch("consumed")).to eq(0)
+    expect(result.fetch("exchanges")).to be_empty
+    expect(result.fetch("callbacks").last).to include("status" => 422, "strategy" => nil, "verified_uid" => nil)
+    expect(result).to include("failure_handler_unchanged" => true, "validator_unchanged" => true, "methods_unchanged" => true)
+    expect(@fixture.browser.find_element(tag_name: "body").text).to eq("Provider sign-in could not be verified.")
+  end
 end

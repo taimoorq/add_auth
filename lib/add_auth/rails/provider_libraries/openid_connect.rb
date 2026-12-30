@@ -13,6 +13,7 @@ module AddAuth
           def self.capture(access_token:, verification_key:, issuer:, audience:, nonce:, provenance:)
             return unless defined?(::OpenIDConnect::AccessToken) && access_token.is_a?(::OpenIDConnect::AccessToken)
             return unless access_token.id_token.is_a?(String) && !access_token.id_token.empty?
+            return unless key_material?(verification_key)
 
             # `decode` performs JWS verification using the discovery/JWKS key
             # (or an equivalent pinned verification key); `verify!` performs
@@ -48,6 +49,16 @@ module AddAuth
             Array(value).find { |candidate| candidate == expected }
           end
           private_class_method :audience_for
+
+          # openid_connect verifies with whatever it is handed. Given no key it
+          # accepts a token nobody signed, and its symbol selectors skip the
+          # check or trust a key carried in the token. Those never reach it.
+          def self.key_material?(key)
+            return false if key.nil? || key == false || key.is_a?(Symbol)
+
+            !(key.respond_to?(:empty?) && key.empty?)
+          end
+          private_class_method :key_material?
 
           def text(value)
             raise ArgumentError, "invalid verified OIDC claim" unless value.is_a?(String) && value.valid_encoding? &&

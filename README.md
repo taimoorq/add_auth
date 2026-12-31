@@ -29,17 +29,13 @@ for verification in a disposable host.
 
 ## Quickstart
 
-These commands target 0.6.0 and are available after its
-[RubyGems publication](https://rubygems.org/gems/add_auth/versions/0.6.0).
-Check package availability before changing your app’s bundle.
+These commands target 0.6.0, which is
+[published on RubyGems](https://rubygems.org/gems/add_auth/versions/0.6.0).
+See [release status](https://addauthgem.com/release-status/) for supported versions.
 
 Install the `add_auth` gem from RubyGems through your Rails app’s Gemfile,
 then enable password and email-link sign-in. Use Ruby 3.3+ and Rails 8.0 or
 8.1 with Active Record, and run the commands below from your Rails app’s root.
-
-**Release availability:** these commands require the published `0.6.0` package.
-If it is not yet listed on [RubyGems](https://rubygems.org/gems/add_auth/versions),
-wait for publication; see [release status](https://addauthgem.com/release-status/).
 Start in your app’s development environment; use the deployment settings
 below before enabling sign-in for users.
 

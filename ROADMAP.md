@@ -31,8 +31,8 @@ this public checklist is derived from its section 14 and stands on its own.
   account needs its password, session resume no longer locks or writes on
   every request, provider callbacks are hardened and handled failures reach
   Rails' error reporter. The supported matrix, PostgreSQL and three-mode
-  bundled/ejected acceptance pass. Added in the 0.6.0 source; see
-  [release availability](https://github.com/taimoorq/add_auth/releases).
+  bundled/ejected acceptance pass. Added in 0.6.0; see
+  [RubyGems](https://rubygems.org/gems/add_auth/versions/0.6.0).
 
 - [x] Honor the Rails UUID/bigint generator setting across all authentication
   tables, including UUID sessions, mixed references and three-mode bundled/ejected

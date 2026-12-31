@@ -365,7 +365,7 @@ this optional bundle; they are not AddAuth runtime dependencies.
 From this checkout, fetch the official baseline and run the isolated rehearsal:
 
 ```sh
-for baseline in 0.2.1 0.2.2 0.3.0 0.4.0 0.5.0 0.5.1; do
+for baseline in 0.2.1 0.2.2 0.3.0 0.4.0 0.5.0 0.5.1 0.6.0; do
   gem fetch add_auth --version "$baseline"
   ADD_AUTH_BASELINE_GEM="$PWD/add_auth-${baseline}.gem" bundle exec rspec spec/upgrade/published_package.rb
 done

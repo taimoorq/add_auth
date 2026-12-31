@@ -93,6 +93,7 @@ RSpec.describe "Challenge browser lifecycle", database: true, browser: true, bro
       browser = browser_for(mode, <<~JS)
         window.widgets = [];
         const provider = {
+          ready(callback) { callback() },
           render(element, options) { const id = window.widgets.length; window.widgets.push({element, options}); return id },
           reset(id) { window.widgets[id].options["expired-callback"]() },
           remove(id) { window.widgets[id].removed = true }
@@ -117,6 +118,36 @@ RSpec.describe "Challenge browser lifecycle", database: true, browser: true, bro
       expect(browser).to have_text("Signed in")
       expect(Session.count).to eq(1)
     end
+  end
+
+  it "waits for reCAPTCHA v2 to be ready before rendering, then asks for the verification instead of loading" do
+    browser = browser_for(:v2, <<~JS)
+      window.widgets = [];
+      window.readiness = [];
+      // The loader script: ready() exists, render() does not yet.
+      window.grecaptcha = { ready(callback) { window.readiness.push(callback) } };
+    JS
+    wait_for("window.readiness.length === 2")
+    expect(browser).to have_text("Verification is loading.")
+    expect(browser).not_to have_text("Verification is unavailable")
+    expect(browser.evaluate_script("window.widgets.length")).to eq(0)
+    browser.execute_script(<<~JS)
+      window.grecaptcha.render = (element, options) => { const id = window.widgets.length; window.widgets.push({element, options}); return id };
+      window.grecaptcha.reset = id => window.widgets[id].options["expired-callback"]();
+      window.readiness.forEach(callback => callback());
+    JS
+    wait_for("window.widgets.length === 2")
+    expect(browser).not_to have_text("Verification is loading.")
+    expect(browser).not_to have_text("Verification is unavailable")
+    expect(browser).to have_text("Complete the verification to continue.", count: 2)
+    expect(browser).to have_button("Sign in with password", disabled: true)
+    browser.execute_script('window.widgets[0].options.callback("proof:sign_in:1")')
+    expect(browser).to have_text("Complete the verification to continue.", count: 1)
+    expect(browser).to have_button("Sign in with password", disabled: false)
+    browser.fill_in "Email address", with: user.email_address
+    browser.fill_in "Password", with: "correct-password"
+    browser.click_button "Sign in with password"
+    expect(browser).to have_text("Signed in")
   end
 
   it "ignores late v3 completion after navigation and clears live tokens before caching" do

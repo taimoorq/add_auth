@@ -1,3 +1,4 @@
+<% content_for :title, @heading %>
 <h1 id="add_auth-title"><%= @heading %></h1>
 <p class="<%= add_auth_class(:muted) %>">You will continue to <%= @provider.label %> to verify this request.</p>
 <%= form_with url: @provider_path, method: :post, authenticity_token: false, data: {turbo: false} do |form| %>

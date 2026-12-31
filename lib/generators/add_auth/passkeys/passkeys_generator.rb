@@ -13,10 +13,13 @@ module AddAuth
       include FeatureConfiguration
 
       source_root File.expand_path("templates", __dir__)
+      # Passkey recovery and email reauthentication use email proof, and the
+      # same setting offers email sign-in. The effect is stated and optional.
+      class_option :email_link, type: :boolean, default: true, desc: "Enable email sign-in, which email recovery and reauthentication depend on"
       def self.next_migration_number(dirname) = ::ActiveRecord::Generators::Base.next_migration_number(dirname)
 
       def dependencies
-        invoke "add_auth:step_up"
+        invoke "add_auth:step_up", [], email_link: options[:email_link]
         invoke "add_auth:notifications"
       end
 
@@ -52,6 +55,11 @@ module AddAuth
           ROUTES
         end
         enable_feature(:passkeys)
+        if options[:email_link]
+          say "Passkey recovery uses email proof, so email-link sign-in is now enabled too. Run again with --no-email-link to leave config.email_link.enabled as it is; email recovery and email reauthentication stay unavailable while it is false."
+        else
+          say "Email-link sign-in was left as configured. Email recovery and email reauthentication stay unavailable while config.email_link.enabled is false."
+        end
         say "Review and migrate before enabling traffic. Configure RP/origins, trusted recovery and notifications; run add_auth:doctor."
       end
     end

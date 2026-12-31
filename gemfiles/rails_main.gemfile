@@ -1,0 +1,8 @@
+source "https://rubygems.org"
+
+# Preview only: unreleased Rails for the scheduled early-warning run. This line
+# is outside the supported matrix and never satisfies a required check or a
+# release gate.
+gemspec path: ".."
+gem "rails", github: "rails/rails", branch: "main"
+gem "puma"

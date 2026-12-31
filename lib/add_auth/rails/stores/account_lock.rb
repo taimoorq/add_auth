@@ -4,13 +4,28 @@ module AddAuth
   module Rails
     module Stores
       class AccountLock
+        class << self
+          # Set only by AddAuth::Testing.transactional_tests!.
+          attr_accessor :test_transactions
+
+          # Authentication owns its transaction, so success is reported only
+          # after a real commit. Rails' transactional tests wrap each test in
+          # one outer, non-joinable transaction; with the test switch on,
+          # exactly that shape is accepted and an application transaction is
+          # still refused.
+          def owns_transaction?(connection)
+            return true unless connection.transaction_open?
+            test_transactions == true && connection.open_transactions == 1 && !connection.current_transaction.joinable?
+          end
+        end
+
         def initialize(user_model)
           @users = user_model
         end
 
         def call(id:, additional_id: nil)
           return yield nil unless id
-          if @users.connection.transaction_open?
+          unless self.class.owns_transaction?(@users.connection)
             raise AddAuth::Error, "authentication must own its transaction, not run inside an outer transaction"
           end
           completed = false

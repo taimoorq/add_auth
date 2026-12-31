@@ -11,6 +11,8 @@ module AddAuth
         Rails::Runtime.accounts.issue(identifier: payload["identifier"], purpose: payload["purpose"], request_id: job_id)
       end
       record = ::AddAuthAccountToken.find_by(request_id: job_id)
+      # An intake older than its five-minute seal cannot be read, so no mail goes out.
+      ActiveSupport::Notifications.instrument("request_expired.add_auth", job: self.class.name) if payload.nil? && record.nil?
       AccountDeliveryJob.perform_later(record.id) if record
     end
   end

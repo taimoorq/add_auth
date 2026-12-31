@@ -2,6 +2,7 @@
 
 require "add_auth/rails/authentication_pages"
 require "add_auth/rails/forgery_check"
+require "add_auth/rails/failures"
 
 module AddAuth
   module Rails
@@ -17,7 +18,9 @@ module AddAuth
         helper AddAuth::SignInsHelper
         protect_from_forgery with: :exception
         prepend_before_action :add_auth_password_entry, only: %i[new create]
-        rescue_from AddAuth::Error, with: :service_unavailable
+        include AddAuth::Rails::Failures::Reporting
+
+        add_auth_rescue AddAuth::Error, with: :service_unavailable
       end
 
       private

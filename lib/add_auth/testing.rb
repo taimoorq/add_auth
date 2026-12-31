@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "uri"
+require "add_auth"
 
 module AddAuth
   module Testing
@@ -16,6 +17,19 @@ module AddAuth
       end
       raise ArgumentError, "expected exactly one #{purpose} link" unless urls.length == 1
       urls.first
+    end
+
+    # Rails' transactional tests wrap each test in one outer transaction and
+    # roll it back afterwards. AddAuth refuses to authenticate inside an open
+    # transaction, so a host suite calls this once from its test helper. It
+    # accepts exactly that one test transaction; an application transaction
+    # around authentication is still refused. Refused in production.
+    def transactional_tests!
+      if defined?(::Rails) && ::Rails.respond_to?(:env) && ::Rails.env.production?
+        raise AddAuth::Error, "transactional test support cannot be enabled in production"
+      end
+      require "add_auth/rails/stores/account_lock"
+      AddAuth::Rails::Stores::AccountLock.test_transactions = true
     end
 
     def with_virtual_authenticator(driver, **options)

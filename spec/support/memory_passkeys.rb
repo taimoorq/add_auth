@@ -48,6 +48,15 @@ module PasskeyStoreSupport
       end
     end
 
+    def read_session(digest:)
+      row = @tables[Session].find { |item| item.token_digest == digest }
+      [row && user, copy(row)]
+    end
+
+    def touch(row, at:, stale_before:)
+      update(row, last_seen_at: at) if row.last_seen_at <= stale_before
+    end
+
     def find_for_user_in_transaction(user_id:, session_id:)
       copy(@tables[Session].find { |row| row.id == session_id && row.user_id == user_id })
     end

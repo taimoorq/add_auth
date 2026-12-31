@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "digest"
 require "base64"
 
@@ -13,8 +14,15 @@ module AddAuth
       STATE = /\A[A-Za-z0-9_-]{43,128}\z/
       VERIFIER = /\A[A-Za-z0-9._~-]{43,128}\z/
       CHALLENGE = /\A[A-Za-z0-9_-]{43}\z/
-      Handoff = Struct.new(:code, :state, :callback) do
-        def inspect = "#<AddAuth::Core::MobileHandoffs::Handoff [FILTERED]>"
+      class Handoff
+        include Redacted
+
+        attr_reader :code, :state, :callback
+
+        def initialize(code:, state:, callback:)
+          @code, @state, @callback = code, state, callback
+          freeze
+        end
       end
 
       def initialize(store:, profile:, sessions:, access_policy:, digest:, clock: Time, lifetime: 60)

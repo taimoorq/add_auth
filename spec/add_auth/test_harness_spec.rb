@@ -48,7 +48,9 @@ RSpec.describe "RSpec execution guards" do
     Dir.mktmpdir("add-auth-report-contract-") do |directory|
       configuration = File.expand_path("../support/rspec_configuration.rb", __dir__)
       environment = {"CI" => "true", "ADD_AUTH_REPORT_DIR" => directory, "ADD_AUTH_RSPEC_MAIN" => nil}
-      command = [RbConfig.ruby, "-r", configuration, "-e"]
+      # Ruby 4.1 loads command-line -r files before RUBYOPT's, so Bundler is named
+      # first here: the configuration then loads the bundle's gems on every Ruby.
+      command = [RbConfig.ruby, "-r", "bundler/setup", "-r", configuration, "-e"]
       output, status = Open3.capture2e(environment, *command, 'puts "manual browser runner"')
       expect(status.success?).to be(true), output
       expect(Dir[File.join(directory, "rspec-*.json")]).to be_empty

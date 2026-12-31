@@ -6,6 +6,7 @@ require "fileutils"
 require "rubygems/package"
 require "rubygems/installer"
 require_relative "fixture_cache"
+require_relative "host_rails"
 
 # A separate process, bundle and database for package/operations acceptance.
 # Never boots or changes the shared spec/dummy fixture.
@@ -32,7 +33,7 @@ class IsolatedHost
     File.write(File.join(root, "Gemfile"), <<~RUBY)
       source "https://rubygems.org"
       gem "add_auth", path: #{installed.full_gem_path.inspect}
-      gem "rails", "=#{Gem.loaded_specs.fetch("railties").version}"
+      #{AddAuthHostRails.gemfile_lines}
       gem "sqlite3", ">= 2.1"
       gem "puma"
       #{extra_gems.map { |name| "gem #{name.inspect}" }.join("\n")}

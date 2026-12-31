@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "openssl"
 
 module AddAuth
@@ -34,7 +35,7 @@ module AddAuth
           OpenSSL.fixed_length_secure_compare(digest, self.digest(token))
         end
 
-        def inspect = "#<#{self.class} [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
     end
   end

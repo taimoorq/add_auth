@@ -1,16 +1,23 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "yaml"
 require_relative "../../.github/scripts/release_gate"
+require_relative "../../.github/scripts/ci_matrix"
 
 RSpec.describe AddAuthReleaseGate do
-  it "limits the owner-authorized transition to 0.5.0 and release infrastructure" do
-    expect(described_class.transition_allowed?(version: "0.5.0", changed: described_class::TRANSITION_FILES)).to be(true)
-    expect(described_class.transition_allowed?(version: "0.5.1", changed: described_class::TRANSITION_FILES)).to be(false)
-    expect(described_class.transition_allowed?(version: "0.5.0", changed: [])).to be(false)
-    %w[lib/add_auth/core/sessions.rb add_auth.gemspec Gemfile app/controllers/add_auth/sessions_controller.rb].each do |path|
-      expect(described_class.transition_allowed?(version: "0.5.0", changed: described_class::TRANSITION_FILES + [path])).to be(false)
-    end
+  it "requires one gate per matrix Ruby and keeps the workflow matrices on the same list" do
+    rubies = AddAuthCIMatrix::RUBIES
+    expect(described_class::REQUIRED_CHECKS).to eq(rubies.map { |ruby| "Ruby #{ruby}" } + ["PostgreSQL", "Dependency audit"])
+    jobs = YAML.load_file(File.expand_path("../../.github/workflows/ci.yml", __dir__)).fetch("jobs")
+    expect(jobs.dig("test", "strategy", "matrix", "ruby")).to eq(rubies)
+    expect(jobs.dig("ruby-gate", "strategy", "matrix", "ruby")).to eq(rubies)
+    expect(jobs.dig("test", "strategy", "matrix", "rails")).to eq(AddAuthCIMatrix::RAILS)
+  end
+
+  it "has no version-specific provenance exception" do
+    expect(described_class).not_to respond_to(:transition_allowed?)
+    expect(described_class.constants.grep(/TRANSITION/)).to be_empty
   end
   let(:run) { {"head_sha" => "commit", "head_branch" => "master", "event" => "push", "status" => "completed", "conclusion" => "success", "run_number" => 10, "check_suite_id" => 1} }
   let(:checks) do

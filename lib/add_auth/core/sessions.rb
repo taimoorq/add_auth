@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "securerandom"
 require "add_auth/core/mobile_profile"
 require "add_auth/core/session_key"
@@ -8,9 +9,19 @@ require "add_auth/core/session_cursor"
 module AddAuth
   module Core
     class Sessions
-      Grant = Struct.new(:session, :bearer) do
-        def inspect = "#<AddAuth::Core::Sessions::Grant [FILTERED]>"
+      CLIENT_HINTS = %i[ip_address user_agent].freeze
+      # Not a Struct: a Struct also hands its members to to_s, pp, to_h and JSON.
+      class Grant
+        include Redacted
+
+        attr_reader :session, :bearer
+
+        def initialize(session:, bearer: nil)
+          @session, @bearer = session, bearer
+          freeze
+        end
       end
+
       class Entry
         attr_reader :id, :current, :authenticated_with, :authenticated_at, :created_at,
           :last_seen_at, :expires_at, :ip_address, :user_agent, :transport, :client_id
@@ -94,6 +105,8 @@ module AddAuth
       # Runs inside the store's account transaction. When replacing a browser,
       # that session's account must also be locked on the same connection.
       def create_in_transaction(user:, method:, persist: nil, replacing: nil, proof: nil, remember: false, transport: :browser, client_id: nil, **hints)
+        # A caller describes the client. Every other session attribute is Core's.
+        hints = hints.slice(*CLIENT_HINTS)
         return unless user && @eligible.call(user) == true
         supported_transport = transport == :browser || (transport == :mobile && @mobile&.client?(client_id))
         return unless supported_transport
@@ -134,30 +147,29 @@ module AddAuth
           hints = hints.merge(transport: "mobile", client_id: client_id, mobile_idle_timeout: @mobile.idle_timeout)
           hints[:remembered] = false if @remembered
         end
-        row = writer.call(token_digest: @digest.digest(raw), authenticated_with: method.to_s,
-          authenticated_at: now, expires_at: now + duration, last_seen_at: now, **hints)
+        row = writer.call(**hints, token_digest: @digest.digest(raw), authenticated_with: method.to_s,
+          authenticated_at: now, expires_at: now + duration, last_seen_at: now)
         @on_sign_in&.call(user: user, session: row, at: now)
         Grant.new(session: row, bearer: raw)
       end
 
       # The adapter must pass only the value returned by Rails cookies.signed.
-      def resume(signed_value:)
+      # upgrade: false is for callers that cannot write a cookie, such as an
+      # Action Cable connection: a pre-upgrade cookie then resumes nothing.
+      def resume(signed_value:, upgrade: true)
         lookup = cookie_lookup(signed_value)
         return unless lookup
-        legacy = lookup.key?(:id)
+        return read_grant(lookup, transport: "browser") unless lookup.key?(:id)
+        return unless upgrade
+        # The legacy bridge issues a bearer, so it keeps the account lock.
         @store.with_session(**lookup) do |user, row|
           now = @clock.now
           next unless transport_for(row) == "browser" && live?(user, row, now: now)
-          if legacy
-            next if row.token_digest || now >= @deadline
-            raw = bearer
-            @store.update(row, token_digest: @digest.digest(raw), expires_at: [now + @lifetime, @deadline, row.expires_at].compact.min,
-              last_seen_at: now, authenticated_with: nil, authenticated_at: nil)
-            Grant.new(session: row, bearer: raw)
-          else
-            @store.update(row, last_seen_at: now) if row.last_seen_at <= now - 60
-            Grant.new(session: row)
-          end
+          next if row.token_digest || now >= @deadline
+          raw = bearer
+          @store.update(row, token_digest: @digest.digest(raw), expires_at: [now + @lifetime, @deadline, row.expires_at].compact.min,
+            last_seen_at: now, authenticated_with: nil, authenticated_at: nil)
+          Grant.new(session: row, bearer: raw)
         end
       end
 
@@ -165,12 +177,7 @@ module AddAuth
       # query parameters and legacy host API tokens are not alternate inputs.
       def resume_mobile(bearer:)
         return unless @mobile && bearer.is_a?(String) && MobileProfile::PATTERN.match?(bearer)
-        @store.with_session(digest: @digest.digest(bearer)) do |user, row|
-          now = @clock.now
-          next unless transport_for(row) == "mobile" && live?(user, row, now: now)
-          @store.update(row, last_seen_at: now) if row.last_seen_at <= now - 60
-          Grant.new(session: row)
-        end
+        read_grant({digest: @digest.digest(bearer)}, transport: "mobile")
       end
 
       # A trusted cookie identifies what to retire, even if that account is now
@@ -331,6 +338,18 @@ module AddAuth
       end
 
       private
+
+      # Resuming decides nothing the account lock protects. It reads committed
+      # rows, and its one write is a throttled, conditional touch. The lock was
+      # always released before the request ran, so a change that retires the
+      # session is seen by the next read, as before. Mutations keep the lock.
+      def read_grant(lookup, transport:)
+        user, row = @store.read_session(**lookup)
+        now = @clock.now
+        return unless transport_for(row) == transport && live?(user, row, now: now)
+        @store.touch(row, at: now, stale_before: now - 60) if row.last_seen_at <= now - 60
+        Grant.new(session: row)
+      end
 
       def cookie_lookup(value)
         if value.is_a?(String) && value.ascii_only? && PATTERN.match?(value)

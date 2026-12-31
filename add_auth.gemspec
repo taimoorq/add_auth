@@ -46,7 +46,7 @@ Gem::Specification.new do |spec|
     roots = Dir.glob("{app,config,exe,lib}/**/*", File::FNM_DOTMATCH)
     docs = %w[CHANGELOG.md CODE_OF_CONDUCT.md LICENSE.txt README.md ROADMAP.md SECURITY.md]
     (roots + docs).select do |file|
-      File.file?(file) && !file.end_with?(".OBSOLETE") && !file.start_with?(".git")
+      File.file?(file) && !file.start_with?(".git")
     end.sort
   end
   spec.bindir = "exe"
@@ -60,7 +60,12 @@ Gem::Specification.new do |spec|
   # `bin/rails generate authentication`, the generator this gem extends.
   # The transaction-owned writer also uses the public current_transaction API,
   # available at this floor; no new Rails or Ruby floor is required.
-  spec.add_dependency "rails", ">= 8.0"
+  # The ceiling is the first Rails minor the full CI matrix has not passed on.
+  # Rails 8.2 changes how forgery protection runs, so an open range would hand
+  # existing installs a Rails this gem was never tested on. Raise the ceiling
+  # only in a release whose matrix includes the new line. A prerelease still
+  # resolves when a host names one explicitly.
+  spec.add_dependency "rails", ">= 8.0", "< 8.2"
   # Rails 8.0 and Rails 8.1 before 8.1.4 pass a positional options Hash. JSON 3
   # requires keywords, breaking Rails' encrypted proof/cookie deserialization.
   # Retire this compatibility bound when both supported Rails lines support it.

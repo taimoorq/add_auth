@@ -1,0 +1,52 @@
+name: Rails preview
+
+# Early warning only. This runs the root suite against unreleased Rails so an
+# upstream change is seen before it ships, and audits dependencies between
+# pull requests. It is not a pull-request check, is never required and is not
+# release provenance.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rails-preview
+  cancel-in-progress: true
+
+jobs:
+  rails-main:
+    name: "Rails main / Ruby 4.1"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/gemfiles/rails_main.gemfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
+        with:
+          ruby-version: "4.1"
+          bundler-cache: true
+      - name: Record the Rails revision under test
+        run: bundle exec ruby -e 'require "rails"; spec = Gem.loaded_specs.fetch("railties"); puts "Rails #{Rails.version} at #{spec.full_gem_path}"'
+      - name: Root suite against Rails main
+        run: bundle exec rspec
+
+  weekly-audit:
+    name: "Weekly dependency audit"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: bundler-audit
+        run: bash .github/scripts/dependency_audit.sh

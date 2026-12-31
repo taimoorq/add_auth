@@ -4,6 +4,14 @@ require "add_auth/rails/runtime"
 
 module AddAuth
   module Rails
+    # The live session for a cookie jar, for code outside a controller such as
+    # ApplicationCable::Connection. Core makes the same liveness decision as
+    # for a page request. No cookie is written, so a browser still holding a
+    # pre-upgrade cookie resumes here after its next page request.
+    def self.resume_session(cookies)
+      Runtime.sessions.resume(signed_value: cookies.signed[:session_id], upgrade: false)&.session
+    end
+
     # Included AFTER the host Authentication concern. No parallel session model.
     module Authentication
       private

@@ -31,6 +31,25 @@ module AddAuth
           end
         end
 
+        # For resuming a session: committed rows, no account lock, and never
+        # the query cache. Every mutation still goes through the lock above.
+        def read_session(digest:)
+          @sessions.uncached do
+            row = @sessions.find_by(token_digest: digest)
+            [row && @users.unscoped.find_by(@users.primary_key => row.user_id), row]
+          end
+        end
+
+        # One conditional statement: concurrent requests write at most once,
+        # and a session retired in the meantime is left alone.
+        def touch(row, at:, stale_before:)
+          changed = @sessions.where(id: row.id, revoked_at: nil).where("last_seen_at <= ?", stale_before)
+            .update_all(last_seen_at: at, updated_at: at)
+          return if changed.zero?
+          row.last_seen_at = at
+          row.clear_attribute_changes(%w[last_seen_at])
+        end
+
         def create(user:, **attributes)
           raise AddAuth::Error, "session finalization requires an account transaction" unless @users.connection.transaction_open?
           @sessions.create!(**attributes, user_id: user.id)

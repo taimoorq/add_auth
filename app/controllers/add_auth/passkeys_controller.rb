@@ -10,7 +10,9 @@ module AddAuth
     before_action :enabled_feature
     before_action :require_add_auth_authentication, only: %i[index registration_options register rename remove change_policy reauthentication_options reauthenticate]
     protect_from_forgery with: :exception
-    rescue_from AddAuth::Error, with: :service_unavailable
+    include AddAuth::Rails::Failures::Reporting
+
+    add_auth_rescue AddAuth::Error, with: :service_unavailable
 
     def index
       @credentials = service.list(user: Current.user, session: Current.session)
@@ -97,17 +99,18 @@ module AddAuth
     def admitted(action, budget: action)
       result = Rails::Runtime.intake.anonymous(ip: request.remote_ip, action: action, challenge_token: challenge_token, budget: budget)
       return true if result == true
-      render json: {error: "Verification could not start. Try again shortly."}, status: if result == :rate_limited
-                                                                                          429
-                                                                                        else
-                                                                                          (result == :challenge_unavailable) ? 503 : 422
-                                                                                        end
+      status = {rate_limited: 429, challenge_unavailable: 503}.fetch(result, 422)
+      response.set_header("Retry-After", "300") unless status == 422
+      render json: {error: "Verification could not start. Try again shortly."}, status: status
       false
     end
 
     def options(result)
       return render(json: result.credential) if result.success?
-      return render(json: {error: "Verification could not start. Try again shortly."}, status: :too_many_requests) if result.reason == :rate_limited
+      if result.reason == :rate_limited
+        response.set_header("Retry-After", "300")
+        return render(json: {error: "Verification could not start. Try again shortly."}, status: :too_many_requests)
+      end
       error(result)
     end
 

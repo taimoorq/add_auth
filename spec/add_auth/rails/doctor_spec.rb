@@ -23,6 +23,27 @@ RSpec.describe "add_auth:doctor", type: :task, database: true do
   end
 end
 
+RSpec.describe "Action Cable diagnostics", database: true do
+  def cable_problem(root)
+    allow(Rails).to receive(:root).and_return(Pathname.new(root))
+    AddAuth::Rails::Doctor.new.call.grep(/application_cable/)
+  end
+
+  it "reports a connection that still looks sessions up by id, and accepts the upgraded or a customised one" do
+    Dir.mktmpdir("add-auth-cable-") do |root|
+      path = File.join(root, AddAuth::Rails::Cable::PATH)
+      expect(cable_problem(root)).to be_empty
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, "if session = #{AddAuth::Rails::Cable::STOCK_LOOKUP}\n")
+      expect(cable_problem(root).first).to include("AddAuth::Rails.resume_session(cookies)")
+      File.write(path, "if session = #{AddAuth::Rails::Cable::RESUME}\n")
+      expect(cable_problem(root)).to be_empty
+      File.write(path, "self.current_user = find_verified_user\n")
+      expect(cable_problem(root)).to be_empty
+    end
+  end
+end
+
 RSpec.describe "Passkey cleanup diagnostics", database: true do
   include_context "passkey runtime"
   let(:runtime) { AddAuth::Rails::Runtime }

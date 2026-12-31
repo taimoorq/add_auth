@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "json"
 require "net/http"
 require "uri"
@@ -53,7 +54,7 @@ module AddAuth
           Response.new(status: :unavailable, payload: nil)
         end
 
-        def inspect = "#<AddAuth::Core::Challenge::Http [FILTERED]>"
+        include AddAuth::Core::Redacted
 
         private
 

@@ -53,6 +53,7 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
     allow(store).to receive(:consume) { |record:, at:| record.consumed_at = at }
     allow(store).to receive(:provision)
     allow(store).to receive(:revoke_authority)
+    allow(store).to receive(:password_matches?) { |user:, password:| password == "registrant-password" }
   end
 
   it "validates registration before persistence and keeps duplicates generic" do
@@ -68,7 +69,7 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
       block.call(user)
       :created
     }
-    expect(store).to receive(:claim_address).with(user: user, digest: kind_of(String), address: user.email_address, state: "current")
+    expect(store).to receive(:claim_address).with(user: user, digest: kind_of(String), address: user.email_address, state: "current", now: now)
     result = accounts.register(identifier: " Account@example.test ", password: "valid-account-password", profile: {admin: true})
     expect(result.success?).to be(true)
     expect(result.user).to be_nil
@@ -103,19 +104,45 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
     it "keeps preview inert and provisions once on explicit consumption" do
       2.times { expect(accounts.preview(token: token, purpose: :confirm).success?).to be(true) }
       expect(record.consumed_at).to be_nil
-      expect(accounts.consume(token: token, purpose: :confirm).success?).to be(true)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "registrant-password").success?).to be(true)
       expect(user.confirmed_at).to eq(now)
-      expect(accounts.consume(token: token, purpose: :confirm).reason).to eq(:consumed_token)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "registrant-password").reason).to eq(:consumed_token)
+      expect(store).to have_received(:provision).with(user: user).once
+      expect(store).not_to have_received(:revoke_authority)
+    end
+
+    it "does not confirm a password account for someone who cannot prove or replace its password" do
+      allow(store).to receive(:replace_password)
+      expect(accounts.password_proof_required?(user: user, purpose: :confirm)).to be(true)
+      expect(accounts.password_proof_required?(user: user, purpose: :unlock)).to be(false)
+      expect(accounts.consume(token: token, purpose: :confirm).reason).to eq(:invalid_credentials)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "someone-elses-guess").reason).to eq(:invalid_credentials)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "wrong", password: "valid-account-password").reason).to eq(:invalid_credentials)
+      expect(accounts.consume(token: token, purpose: :confirm, password: "short").reason).to eq(:invalid_credentials)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: ["registrant-password"]).reason).to eq(:invalid_credentials)
+      expect(user.confirmed_at).to be_nil
+      expect(record.consumed_at).to be_nil
+      expect(store).not_to have_received(:replace_password)
+      expect(store).not_to have_received(:provision)
+    end
+
+    it "lets the address owner replace the registrant's password, retiring everything made before confirmation" do
+      expect(store).to receive(:replace_password).with(user: user, password: "owners-new-password")
+      expect(accounts.consume(token: token, purpose: :confirm, password: "owners-new-password", keep_providers: true).success?).to be(true)
+      expect(store).to have_received(:revoke_authority).with(user: user, at: now, credentials: true)
+      expect(notify).to have_received(:call).with(user: user, kind: :password_changed, at: now)
+      expect(user.confirmed_at).to eq(now)
+      expect(record.consumed_at).to eq(now)
       expect(store).to have_received(:provision).with(user: user).once
     end
 
     it "rejects wrong purpose, changed address or changed account state without consuming" do
       expect(accounts.consume(token: token, purpose: :reset_password, password: "valid-account-password").reason).to eq(:invalid_credentials)
       user.email_address = "changed@example.test"
-      expect(accounts.consume(token: token, purpose: :confirm).success?).to be(false)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "registrant-password").success?).to be(false)
       user.email_address = "account@example.test"
       user.password_digest = "new-password-version"
-      expect(accounts.consume(token: token, purpose: :confirm).success?).to be(false)
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "registrant-password").success?).to be(false)
       expect(record.consumed_at).to be_nil
     end
 
@@ -142,8 +169,21 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
     end
     let(:record) { @proof }
     before do
+      # An account created through a provider has no password to prove.
+      user.password_digest = nil
       accounts.issue(identifier: user.email_address, purpose: :confirm)
       allow(cipher).to receive(:decrypt) { JSON.generate(token: token, recipient: user.email_address, purpose: "confirm") }
+    end
+
+    it "asks for no password, and removes the binding with a replaced password when the account has one" do
+      expect(accounts.password_proof_required?(user: user, purpose: :confirm)).to be(false)
+      user.password_digest = "attackers-password"
+      accounts.issue(identifier: user.email_address, purpose: :confirm)
+      allow(store).to receive(:with_token) { |**_, &block| block.call(user, @proof) }
+      allow(store).to receive(:replace_password)
+      expect(accounts.consume(token: token, purpose: :confirm, password: "owners-new-password", keep_providers: true).success?).to be(true)
+      expect(bound).to be_empty
+      expect(store).to have_received(:revoke_authority).with(user: user, at: now, credentials: true)
     end
 
     it "names the bound provider in the inert preview and the delivered proof" do
@@ -204,6 +244,24 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
       expect(store).to have_received(:revoke_authority).with(user: user, at: now)
     end
 
+    it "keeps passkeys on a reset of a confirmed account" do
+      expect(accounts.consume(token: token, purpose: :reset_password, password: "valid-account-password").success?).to be(true)
+      expect(store).to have_received(:revoke_authority).with(user: user, at: now).once
+    end
+
+    it "retires every credential made before confirmation on a reset of a never-confirmed account" do
+      user.confirmed_at = nil
+      optional = described_class.new(store: store, digest: digest, delivery_cipher: cipher,
+        policy: AddAuth::Core::AccountPolicy.new(enabled: true, clock: clock, confirmation_required: false, reset_unconfirmed: true),
+        password_policy: ->(password) { password.length >= 12 }, trusted_address: ->(account) { account.email_address },
+        clock: clock, random: double(uuid: "issuance", urlsafe_base64: "a" * 43), notify: notify)
+      optional.issue(identifier: user.email_address, purpose: :reset_password)
+      allow(store).to receive(:with_token) { |**_, &block| block.call(user, @proof) }
+      expect(optional.consume(token: token, purpose: :reset_password, password: "valid-account-password").success?).to be(true)
+      expect(store).to have_received(:revoke_authority).with(user: user, at: now, credentials: true).once
+      expect(user.confirmed_at).to be_nil
+    end
+
     it "never clears a manual lock" do
       user.locked_at = now - 10
       user.add_auth_manual_lock = true
@@ -227,6 +285,94 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
     expect(sessions).to receive(:with_elevation).with(user: user, session: :browser, purpose: :change_password, policy: step_up).and_return(AddAuth::Result.failure(reason: :elevation_required))
     expect(store).not_to receive(:replace_password)
     expect(accounts.change_password(user: user, session: :browser, password: "replacement-password").reason).to eq(:elevation_required)
+  end
+
+  describe "address change" do
+    before do
+      user.confirmed_at = now
+      allow(sessions).to receive(:with_elevation) { |**_, &block|
+        block.call(user)
+        AddAuth::Result.success(user: user, strategy: :step_up)
+      }
+    end
+
+    it "claims the address, records it as pending and issues proof to it" do
+      expect(store).to receive(:claim_address).with(user: user, digest: kind_of(String), address: "next@example.test", state: "pending", now: now)
+      expect(accounts.change_email(user: user, session: :browser, identifier: " Next@example.test ").success?).to be(true)
+      expect(user.unconfirmed_email).to eq("next@example.test")
+      expect(@proof.purpose).to eq("confirm")
+    end
+
+    it "answers a taken address as it answers a free one, and issues nothing" do
+      allow(store).to receive(:claim_address).and_raise(described_class::Conflict)
+      taken = accounts.change_email(user: user, session: :browser, identifier: "taken@example.test")
+      allow(store).to receive(:claim_address)
+      free = accounts.change_email(user: user, session: :browser, identifier: "free@example.test")
+      expect([taken.success?, taken.strategy, taken.user]).to eq([free.success?, free.strategy, free.user])
+      expect(store).to have_received(:replace_pending).once
+    end
+
+    it "withdraws a pending change when the current address is entered" do
+      user.unconfirmed_email = "pending@example.test"
+      expect(store).to receive(:release_address).with(user: user, state: "pending")
+      expect(store).not_to receive(:claim_address)
+      expect(accounts.change_email(user: user, session: :browser, identifier: user.email_address).success?).to be(true)
+      expect(user.unconfirmed_email).to be_nil
+      expect(store).not_to have_received(:replace_pending)
+    end
+
+    it "takes the claim again for a fresh proof and stays silent when another account now holds it" do
+      user.unconfirmed_email = "pending@example.test"
+      expect(store).to receive(:claim_address).with(user: user, digest: kind_of(String), address: "pending@example.test", state: "pending", now: now)
+      expect(accounts.issue(identifier: user.email_address, purpose: :confirm).success?).to be(true)
+      expect(store).to have_received(:replace_pending).once
+      allow(store).to receive(:claim_address).and_raise(described_class::Conflict)
+      expect(accounts.issue(identifier: user.email_address, purpose: :confirm).success?).to be(true)
+      expect(store).to have_received(:replace_pending).once
+    end
+
+    it "refuses to confirm a pending address whose claim is no longer held" do
+      user.unconfirmed_email = "pending@example.test"
+      accounts.issue(identifier: user.email_address, purpose: :confirm) if allow(store).to receive(:claim_address)
+      live = @proof
+      allow(store).to receive(:with_token) { |**_, &block| block.call(user, live) }
+      allow(store).to receive(:promote_address).and_raise(described_class::Conflict)
+      expect(accounts.consume(token: token, purpose: :confirm).success?).to be(false)
+      expect(user.email_address).to eq("account@example.test")
+      expect(live.consumed_at).to be_nil
+    end
+
+    it "asks no password to confirm a changed address on an account that has proved one before" do
+      user.unconfirmed_email = "pending@example.test"
+      accounts.issue(identifier: user.email_address, purpose: :confirm) if allow(store).to receive(:claim_address)
+      live = @proof
+      allow(store).to receive(:with_token) { |**_, &block| block.call(user, live) }
+      allow(store).to receive(:promote_address)
+      expect(accounts.password_proof_required?(user: user, purpose: :confirm)).to be(false)
+      expect(accounts.consume(token: token, purpose: :confirm).success?).to be(true)
+      expect(user.email_address).to eq("pending@example.test")
+    end
+
+    # The same takeover through the other door: a never-confirmed account
+    # points itself at someone else's address and waits for them to confirm.
+    it "treats a changed address on a never-confirmed account as that account's first confirmation" do
+      user.confirmed_at = nil
+      user.unconfirmed_email = "pending@example.test"
+      accounts.issue(identifier: user.email_address, purpose: :confirm) if allow(store).to receive(:claim_address)
+      live = @proof
+      allow(store).to receive(:with_token) { |**_, &block| block.call(user, live) }
+      allow(store).to receive(:promote_address)
+      allow(store).to receive(:replace_password)
+      expect(accounts.password_proof_required?(user: user, purpose: :confirm)).to be(true)
+      expect(accounts.consume(token: token, purpose: :confirm).success?).to be(false)
+      expect(user.email_address).to eq("account@example.test")
+      expect(store).not_to have_received(:promote_address)
+      expect(accounts.consume(token: token, purpose: :confirm, password: "owners-new-password").success?).to be(true)
+      expect(store).to have_received(:replace_password).with(user: user, password: "owners-new-password")
+      expect(store).to have_received(:revoke_authority).with(user: user, at: now, credentials: true)
+      expect(user.email_address).to eq("pending@example.test")
+      expect(user.confirmed_at).to eq(now)
+    end
   end
 
   it "fences direct address updates only when account lifecycle owns the fields" do
@@ -314,7 +460,7 @@ RSpec.describe AddAuth::Core::AccountLifecycle do
       accounts.register(identifier: user.email_address, password: "valid-account-password")
       accounts.issue(identifier: user.email_address, purpose: :confirm)
       allow(store).to receive(:with_token) { |**_, &block| block.call(user, @proof) }
-      expect(accounts.consume(token: token, purpose: :confirm)).to be_success
+      expect(accounts.consume(token: token, purpose: :confirm, current_password: "registrant-password")).to be_success
       expect(user.confirmed_at).to eq(now)
       expect(store).to have_received(:provision).once
     end

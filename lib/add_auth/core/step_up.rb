@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 module AddAuth
   module Core
     # Evidence is issued by a trusted verifier, never deserialized from a client.
@@ -13,11 +14,9 @@ module AddAuth
 
         def initialize(user_id:, session_id:, method:, verified_at:, credential_id: nil,
           user_verification: false, session_digest: nil, credential_version: nil)
-          @user_id, @session_id, @method, @verified_at = user_id, session_id, method.to_sym, verified_at
-          @credential_id, @user_verification = credential_id, user_verification == true
+          @user_id, @session_id, @method, @verified_at = user_id, session_id, method.to_sym, verified_at.dup.freeze
+          @credential_id, @user_verification = credential_id&.dup&.freeze, user_verification == true
           @session_digest, @credential_version = session_digest&.dup&.freeze, credential_version&.dup&.freeze
-          @verified_at = verified_at.dup.freeze
-          @credential_id = credential_id&.dup&.freeze
           freeze
         end
 
@@ -25,7 +24,7 @@ module AddAuth
           method == :passkey && user_verification && credential_id.is_a?(String) && !credential_id.empty?
         end
 
-        def inspect = "#<AddAuth::Core::StepUp::Evidence [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
 
       class ExternalEvidence < Evidence

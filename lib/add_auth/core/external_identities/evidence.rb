@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "digest"
 require "json"
 
@@ -38,7 +39,7 @@ module AddAuth
         end
 
         def namespace(subject) = ::Digest::SHA256.hexdigest(JSON.generate([id, issuer, audience, subject]))
-        def inspect = "#<AddAuth::Core::ExternalIdentities::Configuration [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
 
       class Pending
@@ -56,7 +57,7 @@ module AddAuth
         end
         private_class_method :new
 
-        def inspect = "#<AddAuth::Core::ExternalIdentities::Pending [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
 
       class VerifiedIdentity
@@ -77,7 +78,7 @@ module AddAuth
         def transaction_id = transaction.id
         def purpose = transaction.purpose
         def namespace = configuration.namespace(subject)
-        def inspect = "#<AddAuth::Core::ExternalIdentities::VerifiedIdentity [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
 
       # Session evidence is issued only after locked binding resolution. It is
@@ -91,7 +92,7 @@ module AddAuth
         end
         private_class_method :new
         def user_verification = false
-        def inspect = "#<AddAuth::Core::ExternalIdentities::SessionProof [FILTERED]>"
+        include AddAuth::Core::Redacted
       end
     end
   end

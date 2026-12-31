@@ -31,7 +31,7 @@ RSpec.describe AddAuthCIMatrix do
     described_class.plan("ruby", suite).each do |invocation|
       label = invocation.fetch("label")
       examples = if suite == "product" && %w[root ejected html html-ejected].include?(label)
-        Array.new(13) { |i| row("js-#{i}", mode: "javascript") } +
+        Array.new(14) { |i| row("js-#{i}", mode: "javascript") } +
           (label.start_with?("html") ? [] : Array.new(9) { |i| row("no-js-#{i}", mode: "no_js") })
       elsif suite == "providers"
         [row("handoff", owner: "spec/providers/apple_form_post.rb").merge("file_path" => "./spec/support/mobile_provider_journey.rb")] +

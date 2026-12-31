@@ -5,10 +5,10 @@ require "digest"
 require "open3"
 
 module AddAuthCIMatrix
-  RUBIES = %w[3.3 3.4 4.0].freeze
+  RUBIES = %w[3.3 3.4 4.0 4.1].freeze
   RAILS = %w[8_0 8_1].freeze
   SUITES = {"ruby" => %w[product migration providers], "postgres" => %w[stores migration native keys]}.freeze
-  BASELINES = %w[0.2.1 0.2.2 0.3.0 0.4.0 0.5.0].freeze
+  BASELINES = %w[0.2.1 0.2.2 0.3.0 0.4.0 0.5.0 0.5.1].freeze
 
   module_function
 
@@ -99,7 +99,7 @@ module AddAuthCIMatrix
   def verify_browsers!(reports)
     root = reports.fetch("root")
     js, no_js = browser_ids(root, "javascript"), browser_ids(root, "no_js")
-    raise "Missing browser mode metadata/coverage" unless js.size == 13 && no_js.size == 9 && browser_ids(root).size == 22
+    raise "Missing browser mode metadata/coverage" unless js.size == 14 && no_js.size == 9 && browser_ids(root).size == 23
     raise "Ejected browser journeys differ" unless browser_ids(reports.fetch("ejected")) == (js + no_js).sort
     %w[html html-ejected].each do |label|
       raise "Ordinary-JS partition differs or repeats no-JS" unless browser_ids(reports.fetch(label)) == js && browser_ids(reports.fetch(label), "no_js").empty?

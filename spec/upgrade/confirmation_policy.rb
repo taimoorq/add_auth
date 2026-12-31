@@ -32,7 +32,7 @@ RSpec.describe "Confirmation policy with existing lifecycle storage" do
         delivery = runtime.accounts.claim_delivery(digest: record.digest)
         abort "confirmation delivery unavailable (Rails \#{Rails.version}, JSON \#{JSON::VERSION})" unless delivery
         token = delivery.fetch(:token)
-        abort "old schema could not confirm" unless runtime.accounts.consume(token: token, purpose: :confirm).success?
+        abort "old schema could not confirm" unless runtime.accounts.consume(token: token, purpose: :confirm, current_password: "existing-password").success?
         abort "old confirmed account cannot sign in" unless runtime.sessions.start(user: user.reload, method: :password)
         AddAuth.configuration.lifecycle.confirmation_required = false
         begin

@@ -20,8 +20,14 @@ module AddAuth
         if service.finish_delivery(digest: record.digest, lease: delivery.fetch(:lease), outcome: outcome) && outcome == :cancelled
           ActiveSupport::Notifications.instrument("delivery_cancelled.add_auth", issuance_id: record.id)
         end
-      rescue Net::SMTPFatalError
+      rescue Net::SMTPFatalError => error
         service.delivery_failed(digest: record.digest, lease: delivery.fetch(:lease))
+        # The link is revoked and will not be retried, so say so. The SMTP
+        # response text can name the recipient; only its class and code go out.
+        ActiveSupport::Notifications.instrument("delivery_failed.add_auth", issuance_id: record.id, error: error.class.name)
+        code = error.message.to_s[/\A\d{3}/]
+        rejection = AddAuth::Error.new(["mail server permanently rejected a message", error.class.name, code].compact.join(" "))
+        Rails::Failures.report(rejection, source: "add_auth.delivery", issuance_id: record.id)
       rescue
         service.delivery_retry(digest: record.digest, lease: delivery.fetch(:lease))
         raise

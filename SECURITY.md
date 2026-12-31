@@ -47,10 +47,9 @@ mailing list, or social media) until a fix has been released.
 - The GitHub Actions release pipeline (`.github/workflows/push_gem.yml`) and
   its Trusted Publishing configuration.
 
-Vulnerabilities in Rails itself, in `webauthn-ruby`, or in `bcrypt`/`argon2`
-should be reported to those projects directly; AddAuth will pick up fixed
-releases via Dependabot (see `AGENTS.md` in the companion workspace repo for
-the currency policy).
+Vulnerabilities in Rails itself, in `webauthn-ruby` or in `bcrypt` should be
+reported to those projects directly; AddAuth picks up fixed releases through
+Dependabot and a regular dependency review.
 
 ## Supported versions
 
@@ -75,7 +74,7 @@ timeline depends on severity and complexity.
 
 ## Recovery and deployment boundaries
 
-The 0.2 line includes default email replacement only when
+Default email replacement is included only when
 an explicit host callback returns a verified recovery address. Strict accounts
 cannot use password or email recovery; they require a remaining passkey or the
 host's documented support process. Password reset and feature disablement must

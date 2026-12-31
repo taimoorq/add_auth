@@ -82,7 +82,7 @@ installed bundle within its supported line, run
 `BUNDLE_GEMFILE=gemfiles/rails_8_1.gemfile bundle update rails --conservative`.
 
 CI runs independent product, migration and provider shards for both Rails lines
-on Ruby 3.3, 3.4 and 4.0 for each pull request. Each shard owns its checkout,
+on Ruby 3.3, 3.4, 4.0 and 4.1 for each pull request. Each shard owns its checkout,
 bundle and disposable databases. The required Ruby checks verify all six shards
 for that Ruby, all scheduled invocations, nonempty outer/inner RSpec results,
 browser coverage and the exact source/runtime identity. A failed or cancelled
@@ -209,10 +209,9 @@ have their own databases or unique test schemas.
 
 ## Optional confirmation integration rehearsal
 
-This section targets 0.4.0. Use a disposable Rails host with the candidate
-installed, following [checkout development](#work-on-a-checkout). Application
-users should use the RubyGems package after its publication; 0.3.0 does not
-contain the new confirmation options.
+Use a disposable Rails host with the candidate installed, following
+[checkout development](#work-on-a-checkout). Application users should use the
+published RubyGems package; optional confirmation is available from 0.4.0.
 
 From that host, after Rails authentication is present:
 
@@ -366,7 +365,7 @@ this optional bundle; they are not AddAuth runtime dependencies.
 From this checkout, fetch the official baseline and run the isolated rehearsal:
 
 ```sh
-for baseline in 0.2.1 0.2.2 0.3.0 0.4.0; do
+for baseline in 0.2.1 0.2.2 0.3.0 0.4.0 0.5.0 0.5.1; do
   gem fetch add_auth --version "$baseline"
   ADD_AUTH_BASELINE_GEM="$PWD/add_auth-${baseline}.gem" bundle exec rspec spec/upgrade/published_package.rb
 done

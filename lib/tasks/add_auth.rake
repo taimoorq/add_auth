@@ -30,26 +30,7 @@ namespace :add_auth do
 
   desc "Run bounded delivery recovery and retention; schedule at least every minute"
   task deliver_pending: :environment do
-    require "add_auth/rails/stores/maintenance"
-    models = {}
-    models[:session] = ::Session if AddAuth.configuration.session.enabled && defined?(::Session)
-    models[:external_transaction] = ::AddAuthExternalTransaction if defined?(::AddAuthExternalTransaction)
-    models[:mobile_handoff] = ::AddAuthMobileHandoff if defined?(::AddAuthMobileHandoff)
-    models[:ceremony] = ::AddAuthCeremony if defined?(::AddAuthCeremony)
-    models[:email] = ::AddAuthSignInToken if defined?(::AddAuthSignInToken)
-    models[:notification] = ::AddAuthSecurityEvent if defined?(::AddAuthSecurityEvent)
-    models[:account] = ::AddAuthAccountToken if defined?(::AddAuthAccountToken)
-    stores = models.filter_map do |kind, model|
-      [kind, AddAuth::Rails::Stores::Maintenance.new(model: model, kind: kind)] if model.table_exists?
-    end.to_h
-    jobs = {email: AddAuth::EmailDeliveryJob, notification: AddAuth::SecurityNotificationJob, account: AddAuth::AccountDeliveryJob}
-    enqueue = lambda do |kind, id|
-      raise AddAuth::Error, "maintenance enqueue failed" unless jobs.fetch(kind).perform_later(id)
-    end
-    ActiveSupport::Notifications.instrument("maintenance.add_auth") do |payload|
-      payload.merge!(AddAuth::Core::Maintenance.new(stores: stores,
-        options: AddAuth.configuration.maintenance, enqueue: enqueue).call)
-      AddAuth::Rails::Runtime.record_maintenance
-    end
+    require "add_auth/rails/maintenance"
+    AddAuth::Rails::Maintenance.call
   end
 end

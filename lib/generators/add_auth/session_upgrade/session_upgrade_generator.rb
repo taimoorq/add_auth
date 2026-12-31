@@ -3,6 +3,7 @@
 require "rails/generators"
 require "generators/add_auth/feature_configuration"
 require "rails/generators/active_record"
+require "add_auth/rails/cable"
 
 module AddAuth
   module Generators
@@ -77,6 +78,18 @@ module AddAuth
             post "sessions/revoke-all", to: "add_auth/sessions#revoke_all"
             resources :security_sessions, path: "sessions", only: [:index, :destroy], controller: "add_auth/sessions"
           ROUTES
+        end
+      end
+
+      # The stock connection looks a session up by the id the cookie no longer
+      # holds, which would refuse every WebSocket once sessions are upgraded.
+      def action_cable
+        source = AddAuth::Rails::Cable.source(destination_root)
+        return if source.nil? || source.include?(AddAuth::Rails::Cable::RESUME)
+        if AddAuth::Rails::Cable.stock?(destination_root)
+          gsub_file AddAuth::Rails::Cable::PATH, AddAuth::Rails::Cable::STOCK_LOOKUP, AddAuth::Rails::Cable::RESUME
+        else
+          say "Review #{AddAuth::Rails::Cable::PATH}: the session cookie no longer holds a session id. Resume sessions there with #{AddAuth::Rails::Cable::RESUME}.", :yellow
         end
       end
     end

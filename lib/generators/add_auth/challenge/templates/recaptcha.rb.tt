@@ -7,8 +7,19 @@ site_key = ENV["RECAPTCHA_SITE_KEY"]
 secret_key = ENV["RECAPTCHA_SECRET_KEY"]
 
 if site_key.to_s.empty? || secret_key.to_s.empty?
-  raise AddAuth::Error, "Configured captcha requires both provider keys in production" if Rails.env.production?
-  Rails.logger.warn("AddAuth reCAPTCHA is disabled: set RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY")
+  if !Rails.env.production?
+    Rails.logger.warn("AddAuth reCAPTCHA is disabled: set RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY")
+  elsif ENV["SECRET_KEY_BASE_DUMMY"].to_s.empty?
+    raise AddAuth::Error, "Configured captcha requires both provider keys in production"
+  else
+    # An image build precompiles assets in production with a dummy secret and
+    # no runtime environment. Let it boot; anything it served would be refused.
+    AddAuth.configure do |config|
+      config.challenge = AddAuth::Core::Challenge::Unconfigured.new
+      config.challenge_on = %i[sign_in email_link]
+      config.challenge_when_unavailable = :closed
+    end
+  end
 else
   if Rails.env.production? && ENV.fetch("RECAPTCHA_ALLOWED_HOSTNAMES", "").split(",").all? { |host| host.strip.empty? }
     raise AddAuth::Error, "Configured captcha requires allowed hostnames in production"

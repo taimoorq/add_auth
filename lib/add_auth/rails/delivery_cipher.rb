@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "add_auth/core/redacted"
 require "active_support/message_encryptor"
 
 module AddAuth
@@ -23,7 +24,7 @@ module AddAuth
         nil
       end
 
-      def inspect = "#<#{self.class} [FILTERED]>"
+      include AddAuth::Core::Redacted
 
       private
 

@@ -31,8 +31,9 @@ RSpec.describe "Shared rate-limit counters" do
 
   it "fails closed on an unavailable or unsupported cache" do
     cache = AddAuth.configuration.rate_limit_store
+    # An unsupported store keeps its own, more specific message.
     allow(cache).to receive(:increment).and_return(nil)
-    expect { runtime.limit(key: "account", limit: 5) }.to raise_error(AddAuth::Error, /unavailable/)
+    expect { runtime.limit(key: "account", limit: 5) }.to raise_error(AddAuth::Error, /atomic increment/)
     allow(cache).to receive(:increment).and_raise(IOError)
     expect { runtime.limit(key: "account", limit: 5) }.to raise_error(AddAuth::Error, /unavailable/)
   end

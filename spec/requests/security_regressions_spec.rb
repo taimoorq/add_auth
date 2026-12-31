@@ -84,6 +84,19 @@ RSpec.describe "Authentication audit regression probes", type: :request, databas
     expect(filtered.values).to all(eq("[FILTERED]"))
   end
 
+  it "A08 keeps every AddAuth secret filtered and leaves ordinary host names readable" do
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    secret = %w[token password code state nonce id_token identity_token access_token refresh_token client_secret
+      authorization_code code_verifier code_challenge challenge_token challenge_id credential transaction challenge
+      enrollment_payload delivery_payload token_digest challenge_digest browser_digest session_digest external_id
+      public_key authentication_external_id elevation_credential_id credential_version]
+    expect(filter.filter(secret.to_h { |name| [name, "audit-secret"] }).values).to all(eq("[FILTERED]"))
+    expect(filter.filter("passkey" => {"credential" => {"id" => "audit-secret"}}, "oauth" => {"code" => "audit-secret"}).to_s).not_to include("audit-secret")
+    ordinary = %w[postal_code country_code promo_code barcode statement estate transaction_id transactions backup_state
+      challenges credentials status name]
+    expect(filter.filter(ordinary.to_h { |name| [name, "visible"] }).values).to all(eq("visible"))
+  end
+
   it "A09 fails closed after email strategy is disabled without requiring route removal" do
     old_enabled = AddAuth.configuration.email_link.enabled
     AddAuth.configuration.email_link.enabled = false

@@ -11,6 +11,13 @@
       <%= form.password_field :password, required: true, autocomplete: "new-password", class: add_auth_class(:input) %>
     </div>
   <% end %>
+  <% if @password_proof %>
+    <div class="<%= add_auth_class(:field) %>">
+      <%= form.label :current_password, "Password" %>
+      <%= form.password_field :current_password, required: true, autocomplete: "current-password", class: add_auth_class(:input) %>
+    </div>
+    <p class="<%= add_auth_class(:muted) %>">Enter the password you chose when you created this account.</p>
+  <% end %>
   <% if @purpose == "confirm" && @providers.present? %>
     <% providers = @providers.to_sentence %>
     <p>This account was started by signing in with <%= providers %>. Keep <%= providers %> only if you used it to create this account.</p>
@@ -18,6 +25,18 @@
     <%= form.button "Confirm without #{providers}", name: "providers", value: "remove", class: add_auth_class(:button) %>
   <% else %>
     <%= form.submit title, class: add_auth_class(:button) %>
+  <% end %>
+<% end %>
+<% if @password_proof %>
+  <h2>Didn’t create this account?</h2>
+  <p class="<%= add_auth_class(:muted) %>">If someone else used your email address, or you don’t remember the password, choose a new one. This replaces the password, signs out every session and removes any passkey or sign-in provider added so far.</p>
+  <%= form_with url: "/account/proofs/#{@purpose}", id: "add_auth-replace-password", data: {turbo_frame: "_top"} do |form| %>
+    <%= form.hidden_field :token, value: (params[:token] if params[:token].is_a?(String)), id: "add_auth-replace-token" %>
+    <div class="<%= add_auth_class(:field) %>">
+      <%= form.label :password, "New password", for: "add_auth-new-password" %>
+      <%= form.password_field :password, required: true, autocomplete: "new-password", id: "add_auth-new-password", class: add_auth_class(:input) %>
+    </div>
+    <%= form.submit "Set a new password and confirm", class: add_auth_class(:button) %>
   <% end %>
 <% end %>
 <p><%= link_to "Back to sign in", "/sign-in" %></p>

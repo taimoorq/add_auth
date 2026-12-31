@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-30
 
-Security hardening; upgrading will be recommended. Review the upgrade notes
-before deploying, and refresh the ejected accounts controller, account views
-and passkey script through the normal review process.
+Security hardening; upgrading is recommended. Review the upgrade notes before
+deploying, and refresh the ejected accounts controller, account views and
+passkey script through the normal review process. Upgrading from 0.5.1 needs no
+migration.
 
 ### Upgrade notes
 
@@ -31,6 +32,9 @@ and passkey script through the normal review process.
   client network and per account.
 - **Host test suites.** Call `AddAuth::Testing.transactional_tests!` once in
   the test setup of a suite that uses Rails transactional tests.
+- **Provider sign-in.** Hosts that use `omniauth_openid_connect` should run
+  0.8.2 or later, which fixes two ID-token verification flaws. The optional
+  `openid_connect` bridge now needs verification key material.
 
 ### Security
 
@@ -45,6 +49,14 @@ and passkey script through the normal review process.
   client's address and user agent.
 - The parameter filter matches short protocol names such as `code` and `state`
   exactly, so host fields such as `postal_code` are no longer masked.
+- A provider callback for a sign-in that AddAuth started is refused when the
+  request carries a `nonce` parameter. The nonce for such a sign-in is held in
+  the session, and host-owned callbacks are unaffected.
+- The optional `openid_connect` bridge returns no result unless it is given
+  verification key material, so it never accepts an unverified ID token.
+- Per-IP rate limits count each IPv4 address or IPv6 /64 as one client on every
+  protected endpoint, as the passkey limit already did. IPv4 counters are
+  unchanged.
 
 ### Added
 
@@ -80,23 +92,9 @@ and passkey script through the normal review process.
 - reCAPTCHA v2 waits for Google's script to be ready before rendering.
 - The passkey script no longer shows raw browser or parser error text, and its
   cancel URL is a Stimulus value.
-
-### Earlier in this cycle
-
-- Per-IP rate limits count each IPv4 address or IPv6 /64 as one client on every
-  protected endpoint, as the passkey limit already did. IPv4 counters are
-  unchanged.
 - The generated `SessionsController` and `PasswordsController` entry points keep
-  their CSRF check on Rails 8.2, which moves the framework's verification to a
-  new callback.
-- A provider callback for a sign-in that AddAuth started is refused when the
-  request carries a `nonce` parameter. The nonce for such a sign-in is held in
-  the session, and host-owned callbacks are unaffected.
-- The optional `openid_connect` bridge returns no result unless it is given
-  verification key material, so it never accepts an unverified ID token.
-- Hosts that use `omniauth_openid_connect` should run 0.8.2 or later, which
-  fixes two ID-token verification flaws. The README and the generated provider
-  notes now say so.
+  their CSRF check on a Rails 8.2 prerelease, which moves the framework's
+  verification to a new callback.
 
 ## 0.5.1 — 2026-10-21
 

@@ -4,7 +4,7 @@ AddAuth extends Rails 8's authentication generator with email-link sign-in,
 passkeys, purpose-bound reauthentication, hardened sessions and pluggable captcha.
 It reuses the host's accounts and Session model.
 
-**Reviewed 2026-09-13.** Check [published releases](https://github.com/taimoorq/add_auth/releases) for package availability and provenance. This checklist distinguishes verified implementation from publication.
+**Reviewed 2026-12-30.** Check [published releases](https://github.com/taimoorq/add_auth/releases) for package availability and provenance. This checklist distinguishes verified implementation from publication.
 It adds the bounded Devise migration, optional account lifecycle, provider-library
 integration and finite native authentication below. Required PR and exact
 release-commit CI/CodeQL, protected OIDC publication, downloaded-package comparison
@@ -24,6 +24,15 @@ design and decision records remain in the companion private planning workspace;
 this public checklist is derived from its section 14 and stands on its own.
 
 ## Now — maintain AddAuth and learn from adoption
+
+- [x] **R9 · Complete the December 2026 currency review and apply its findings.**
+  Ruby 4.1 joins the support matrix, and Rails is capped below 8.2 until a
+  release has been tested on that line. The first confirmation of a password
+  account needs its password, session resume no longer locks or writes on
+  every request, provider callbacks are hardened and handled failures reach
+  Rails' error reporter. The supported matrix, PostgreSQL and three-mode
+  bundled/ejected acceptance pass. Added in the 0.6.0 source; see
+  [release availability](https://github.com/taimoorq/add_auth/releases).
 
 - [x] Honor the Rails UUID/bigint generator setting across all authentication
   tables, including UUID sessions, mixed references and three-mode bundled/ejected

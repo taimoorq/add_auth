@@ -38,7 +38,8 @@ mailing list, or social media) until a fix has been released.
   profile selection, source-write fencing, address ownership, account proofs,
   policy and revocation. These capabilities are introduced in 0.3.0; 0.4.0 adds
   optional confirmation, atomic signup provisioning/session issuance and the
-  independent unconfirmed-password-reset policy.
+  independent unconfirmed-password-reset policy; 0.6.0 adds the password
+  requirement at first confirmation and the release of lapsed address claims.
 - Optional provider identity binding and mobile sessions/handoffs, including
   nonce/client/purpose binding, exact callbacks, single use and bearer/cookie
   separation. Provider protocol cryptography remains library-owned.

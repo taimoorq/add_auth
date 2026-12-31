@@ -29,22 +29,26 @@ for verification in a disposable host.
 
 ## Quickstart
 
-These commands target 0.5.1, which is
-[published on RubyGems](https://rubygems.org/gems/add_auth/versions/0.5.1).
-See [release status](https://addauthgem.com/release-status/) for supported versions.
+These commands target 0.6.0 and are available after its
+[RubyGems publication](https://rubygems.org/gems/add_auth/versions/0.6.0).
+Check package availability before changing your app’s bundle.
 
 Install the `add_auth` gem from RubyGems through your Rails app’s Gemfile,
 then enable password and email-link sign-in. Use Ruby 3.3+ and Rails 8.0 or
 8.1 with Active Record, and run the commands below from your Rails app’s root.
+
+**Release availability:** these commands require the published `0.6.0` package.
+If it is not yet listed on [RubyGems](https://rubygems.org/gems/add_auth/versions),
+wait for publication; see [release status](https://addauthgem.com/release-status/).
 Start in your app’s development environment; use the deployment settings
 below before enabling sign-in for users.
 
 1. Keep `source "https://rubygems.org"` in your app’s Gemfile and add the
-   0.5 release line:
+   0.6 release line:
 
    ```ruby
    # Gemfile
-   gem "add_auth", "~> 0.5.1"
+   gem "add_auth", "~> 0.6.0"
    ```
 
    Bundler downloads the package from RubyGems and records the resolved
@@ -159,7 +163,7 @@ bin/rails add_auth:deliver_pending
 ```
 
 It retries pending sign-in emails and erases expired delivery ciphertext. Keep an eye on failed background jobs -- a stuck one
-means an email that never went out. From the next release, `AddAuth::MaintenanceJob`
+means an email that never went out. From 0.6.0, `AddAuth::MaintenanceJob`
 runs the same pass, so a job scheduler such as Solid Queue's recurring tasks
 can replace cron.
 
@@ -292,8 +296,8 @@ skip it if you don't need it yet.
 That's it. The sign-in and email-link forms already know how to show the
 widget -- you don't need to change any views. Outside production, missing keys leave the check off with a warning.
 In production, a generated provider initializer requires both keys and an
-explicit hostname allowlist; missing configuration prevents boot. From the next
-release an image build that sets `SECRET_KEY_BASE_DUMMY` boots without keys and
+explicit hostname allowlist; missing configuration prevents boot. From 0.6.0
+an image build that sets `SECRET_KEY_BASE_DUMMY` boots without keys and
 refuses every guarded request in that state. For Google,
 use `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET_KEY` and
 `RECAPTCHA_ALLOWED_HOSTNAMES`. Test with keys matching the selected v2/v3 mode.
@@ -426,8 +430,8 @@ bin/rails db:migrate
 ```
 
 It installs the session, email, step-up and notification prerequisites, and
-turns email-link sign-in on because passkey recovery uses it. From the next
-release, `--no-email-link` leaves that setting as it is. Configure
+turns email-link sign-in on because passkey recovery uses it. From 0.6.0,
+`--no-email-link` leaves that setting as it is. Configure
 stable deployment identity and your host's verified recovery address explicitly:
 
 ```ruby
@@ -510,17 +514,19 @@ report them. Rerunning a generator never silently advances
 an old baseline or overwrites your code. Keep controller policy calls, browser
 cleanup, CSRF and cache protections intact.
 
+After upgrading to 0.6.0, refresh the ejected accounts controller, account
+views and passkey script. The first time an account with a password confirms an
+address, the confirmation page asks for that password or lets the address
+owner choose a new one. An older ejected accounts controller or
+`accounts/_proof` view cannot complete that confirmation. If the app uses
+Action Cable, run `bin/rails generate add_auth:session_upgrade` again so
+`ApplicationCable::Connection` resumes sessions through AddAuth.
+
 After upgrading to 0.5.1, refresh ejected account and passkey controllers and
 views. The account confirmation page now offers "Confirm and keep" and "Confirm
 without" for a linked sign-in provider, and an older ejected form removes the
 link. An older ejected passkeys controller falls back to one shared anonymous
 passkey budget.
-
-From the next release, the first time an account with a password confirms an
-address, the confirmation page asks for that password or lets the address
-owner choose a new one. An older ejected accounts controller or
-`accounts/_proof` view cannot complete that confirmation; refresh both when
-upgrading.
 
 `add_auth:views --only=passkeys` includes management and recovery; `--only=step_up`
 includes reauthentication. Ejected JavaScript lives in `app/javascript/add_auth`
@@ -534,7 +540,7 @@ For host specs, `require "add_auth/testing"` provides framework-neutral
 The latter removes the virtual authenticator even if the block raises; install
 Selenium in the host test bundle. AddAuth itself uses RSpec.
 
-From the next release, a suite that uses Rails transactional tests calls
+From 0.6.0, a suite that uses Rails transactional tests calls
 `AddAuth::Testing.transactional_tests!` once in its setup, so sign-in can run
 inside the test's own transaction. The switch is refused in production, and an
 application transaction around authentication is still refused. Outside a
@@ -558,7 +564,7 @@ Do not drop credential/policy columns to disable a feature.
 
 Monitor `passkey_failure.add_auth` (reason only),
 `notification_enqueue_failed.add_auth` (event ID), delivery failures/cancellations
-and durable pending-outbox age. From the next release, a handled failure that
+and durable pending-outbox age. From 0.6.0, a handled failure that
 becomes a 503 is also sent to Rails' error reporter and the log with no request
 data, `delivery_failed.add_auth` marks a permanently rejected message, and
 `request_expired.add_auth` marks a request whose intake expired before its job
